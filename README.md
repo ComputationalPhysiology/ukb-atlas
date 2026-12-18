@@ -154,14 +154,27 @@ in the surface, and by default as many layers through the wall. `--layers L` set
 instead. `L` must be even with `3 L >= n + 4` for `n` cells per side, so the smallest valid values
 for `--refine 0, 1, 2, 3` are 4, 4, 8, 12; other values raise an error that names it.
 Hexahedral meshing needs the nodes of the atlas shape, which `surf` saves as `{case}_nodes.npy`;
-folders from older versions must be surfed again.
+folders from older versions must be surfed again. `surf` keeps the other case in
+`surfaces.json` only if it was made with the same geometry and `--refine`; a manifest from an
+older version has no refine level and counts as `--refine 0`, so after surfing one case of an
+old folder at `--refine 1` or higher, surf the other case again too.
+
+The cost grows by about 8 with each refine level (cells, memory and file size). For the `biv`
+geometry with the default layers, order 1: `--refine 2` has 0.8 million cells and takes about
+half a minute; `--refine 3` has 6.5 million cells, takes about 3 minutes, peaks at about
+15 GB of memory and writes a `.msh` file of about 1 GB. `--order 2` costs about as
+much as one more refine level (8 times the nodes), so `--refine 2 --order 2` is comparable to
+`--refine 3`, and `--refine 3 --order 2` needs well over 32 GB of memory.
 
 In the `biv` geometry the cross-sections of the junction under the RV insertion are smoothed and
 untangled, so the diagonal surface inside the wall bends. The `lv` geometry keeps it straight, so
 its `SEPTAL_BRIDGE` is the surface of the template. Every mesh is checked before it is written:
 the scaled Jacobian at the corners (and for order 2 the Jacobian determinant at the Gauss points)
-must be positive, otherwise an error names the shape and the position and no file is written. A
-warning is logged if the minimum scaled Jacobian is below 0.03 (typically 0.04-0.08 for `biv`).
+must be positive, otherwise an error names the shape and the position and no file is written. Only
+non-positive values raise. For the mean ED shape the minimum scaled Jacobian of `biv` is about
+0.035-0.07 (0.066, 0.057, 0.047 and 0.036 at `--refine 0` to `3`), and about 0.1 for `lv`.
+Extreme shapes (e.g. a mode at 3 std) and ES shapes can fall below 0.03 (we have seen 0.025-0.03,
+e.g. the mean ES shape at `--refine 2`), and then a warning is logged.
 
 We can also export labelled point clouds directly from the atlas using the `points` command
 ```

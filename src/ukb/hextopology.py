@@ -9,7 +9,9 @@ B line on the LV endocardium (shared with the septum), the C line on the RV
 insertion and the D line on the RV epicardium.
 
 Everything here is derived from the node indices of the faces of the control
-mesh, so it does not depend on the shape.
+mesh (the boundary nodes of the faces are matched by position, see
+:func:`ukb.smooth.face_grids`), and the result is the same for every atlas shape
+(checked by ``test_shape_independent``).
 """
 
 from __future__ import annotations
