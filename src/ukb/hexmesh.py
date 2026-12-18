@@ -230,14 +230,19 @@ def build(
     layers = n if layers is None else layers
     hexgrid.diagonal_cells(n, layers)  # validates the number of layers
 
-    topo = hextopology.topology(points)
-    triangles: tuple[str, ...] = ("ABC",) if geometry == "lv" else ("ABC", "ACD")
-    walls = hexgrid.wall_blocks(points, topo, n, layers, order)
-    junction = hexgrid.junction_blocks(walls, points, topo, n, layers, order, triangles)
-    if geometry == "lv":
-        # The junction looks up the RV columns, so the RV walls are dropped only afterwards
-        walls = [b for b in walls if not b.label.startswith("rv ")]
-    blocks = walls + junction
+    try:
+        topo = hextopology.topology(points)
+        triangles: tuple[str, ...] = ("ABC",) if geometry == "lv" else ("ABC", "ACD")
+        walls = hexgrid.wall_blocks(points, topo, n, layers, order)
+        junction = hexgrid.junction_blocks(walls, points, topo, n, layers, order, triangles)
+        if geometry == "lv":
+            # The junction looks up the RV columns, so the RV walls are dropped only afterwards
+            walls = [b for b in walls if not b.label.startswith("rv ")]
+        blocks = walls + junction
+    except (ValueError, KeyError) as e:
+        # A damaged shape breaks the matching of the control faces (ValueError, or a KeyError
+        # from a node that finds no neighbour) or leaves the blocks unbuildable
+        raise ValueError(f"{where}: {e}") from e
     check_blocks(blocks, where, order)
 
     roles = ROLES[geometry]

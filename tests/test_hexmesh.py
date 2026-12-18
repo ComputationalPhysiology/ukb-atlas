@@ -138,18 +138,44 @@ def test_surface_nodes_refine_1(points):
     np.testing.assert_allclose(key(got), key(refined[nodes]), atol=1e-9)
 
 
-def test_inverted_shape_raises(points, monkeypatch):
+def _damaged(points, factor=3.0):
     topo = hextopology.topology(points)
-    # Moving a control node also breaks the geometric matching of the face grids, so the
-    # topology of the undamaged shape is used
-    monkeypatch.setattr(hexmesh.hextopology, "topology", lambda _: topo)
     wall = next(w for w in topo.walls if w.kind == "lv")
     inner, outer = topo.grids[wall.inner][2, 2], topo.grids[wall.outer][2, 2]
     bad = points.copy()
-    bad[inner] = points[inner] + 3 * (points[outer] - points[inner])
+    bad[inner] = points[inner] + factor * (points[outer] - points[inner])
+    return topo, bad
+
+
+def test_fold_is_caught_by_check_blocks(points, monkeypatch):
+    """A node moved far outside its element folds a block. The damaged shape no longer
+    matches the control faces, so the topology of the undamaged one is used."""
+    topo, bad = _damaged(points)
+    monkeypatch.setattr(hexmesh.hextopology, "topology", lambda _: topo)
     where = "mode 0 at 3.0 std, case ED"
-    with pytest.raises(ValueError, match=where):
+    with pytest.raises(ValueError, match=rf"^{where}: lv element \d+ folds over .* at \[") as e:
         hexmesh.build(bad, "biv", layers=4, where=where)
+    assert e.value.__cause__ is None
+
+
+def test_damaged_shape_names_where(points):
+    """The face matching of a damaged shape fails in topology(): the error names the shape."""
+    _, bad = _damaged(points)
+    where = "mode 0 at 3.0 std, case ED"
+    with pytest.raises(ValueError, match=rf"^{where}: ") as e:
+        hexmesh.build(bad, "biv", layers=4, where=where)
+    assert isinstance(e.value.__cause__, ValueError)
+
+
+def test_damaged_shape_key_error_names_where(points):
+    topo = hextopology.topology(points)
+    wall = next(w for w in topo.walls if w.kind == "lv")
+    outer, inner = topo.grids[wall.outer][1, 1], topo.grids[wall.inner][1, 1]
+    bad = points.copy()
+    bad[outer] = points[inner]
+    with pytest.raises(ValueError, match="^somewhere: ") as e:
+        hexmesh.build(bad, "biv", layers=4, where="somewhere")
+    assert isinstance(e.value.__cause__, KeyError)
 
 
 def test_check_blocks_names_block(points):
@@ -157,7 +183,8 @@ def test_check_blocks_names_block(points):
     walls = hexgrid.wall_blocks(points, topo, 4, 4, 1)
     flipped = walls[0]._replace(grid=walls[0].grid.copy())
     flipped.grid[2, 2, 2] += 10 * (flipped.grid[2, 2, 4] - flipped.grid[2, 2, 0])
-    with pytest.raises(ValueError, match="somewhere.*folds over|folds over"):
+    label = walls[0].label
+    with pytest.raises(ValueError, match=rf"^somewhere: {label} folds over \(.* at \[.*\]\)"):
         hexmesh.check_blocks([flipped], where="somewhere")
 
 
