@@ -22,8 +22,8 @@
   - Commit after each task. Never push: Henrik confirms every push.
 - **Environment:**
   - Neither `/dolfinx-env` install is usable as-is: ukb-atlas is a stale non-editable copy, and core is an editable install of a stale checkout. Always run with an explicit `PYTHONPATH`:
-    - core: `cd /home/shared/third_party/.worktrees/core-mesh-backend && PYTHONPATH=$PWD/src /dolfinx-env/bin/python -m pytest tests -q`
-    - ukb: `cd /home/shared/third_party/ukb-atlas && PYTHONPATH=$PWD/src:/home/shared/third_party/.worktrees/core-mesh-backend/src /dolfinx-env/bin/python -m pytest -q`
+    - core: `cd /home/shared/third_party/.worktrees/core-mesh-backend && PYTHONPATH=$PWD/src:$PYTHONPATH /dolfinx-env/bin/python -m pytest tests -q`
+    - ukb: `cd /home/shared/third_party/ukb-atlas && PYTHONPATH=$PWD/src:/home/shared/third_party/.worktrees/core-mesh-backend/src:$PYTHONPATH /dolfinx-env/bin/python -m pytest -q`
   - Never apt-install anything that pulls in OpenMPI.
 - **Commits** end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - **Style:**
@@ -145,14 +145,14 @@ def test_public_exports():
 Use slab keyword names as `structured.slab` defines them; adjust only the spelling, not the values. Add a 2D case: `lv_ellipsoid_2D(cell_type="quadrilateral", order=2)` gives a positive minimum determinant.
 
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `PYTHONPATH=$PWD/src /dolfinx-env/bin/python -m pytest tests/structured/test_quality.py -q`
+  - Run: `PYTHONPATH=$PWD/src:$PYTHONPATH /dolfinx-env/bin/python -m pytest tests/structured/test_quality.py -q`
   - Expected: ImportError for `check_facets_outward`.
 - [ ] **Step 3: Implement the functions** above, export them, and switch the existing tests to the public functions:
   - `assert_facets_outward(mesh)` becomes a call to `check_facets_outward`.
   - `quadrature_volume` and `smallest_jacobian` become `jacobian_determinants`.
   - Add one README sentence saying these are public for downstream mesh builders.
 - [ ] **Step 4: Run the full core suite.**
-  - Run: `PYTHONPATH=$PWD/src /dolfinx-env/bin/python -m pytest tests -q`
+  - Run: `PYTHONPATH=$PWD/src:$PYTHONPATH /dolfinx-env/bin/python -m pytest tests -q`
   - Expected: no failures, at least 542 + the new tests passed.
   - Then run `pre-commit run --all`: clean.
 - [ ] **Step 5: Commit** on `feat/mesh-backend` ("Make the block assembler and the facet and Jacobian checks public"). Append a section on the new public API to `/tmp/claude-0/s/044043313186/scratchpad/pr-mesh-backend.md`.
