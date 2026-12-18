@@ -13,6 +13,7 @@ neighbouring blocks have coincident nodes on the faces they share.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from typing import NamedTuple
 
@@ -403,51 +404,101 @@ def _smooth_cross_sections(
     on its sides.
 
     The first axis of the patches runs once around the ring. The six patches of a cross
-    section are one quad lattice at node resolution; its nodes off the sides AB, BC, CD and
-    DA (the interior nodes of AC, both centres, the spokes and the patch interiors) take
-    equal weight Laplacian iterations from the Coons layout, and are then untangled (see
-    :func:`_untangle`) across the ring direction, taken from the sides of the neighbouring
-    cross sections.
+    section are one quad lattice; its nodes off the sides AB, BC, CD and DA (the interior
+    nodes of AC, both centres, the spokes and the patch interiors) are free. The free cell
+    corners (every ``order``-th node across and along the ring) take equal weight
+    Laplacian iterations from the Coons layout and are then untangled (see
+    :func:`_untangle`) across the ring direction. For order 2 the other free nodes are then
+    placed from the corners (see :func:`_fill_mid_nodes`), so the quadratic cells stay
+    straight inside.
     """
     ids, fixed = _cross_section_ids(counts, order)
     num_ring = patches["ABC"]["X"].shape[0]
     nodes = np.zeros((num_ring, len(fixed), 3))
-    edges = []
     for name, corners in ids.items():
         for corner, grid in corners.items():
             nodes[:, grid] = patches[name][corner]
-            edges.append(np.stack([grid[:-1].ravel(), grid[1:].ravel()], axis=1))
-            edges.append(np.stack([grid[:, :-1].ravel(), grid[:, 1:].ravel()], axis=1))
-    pairs = np.unique(np.sort(np.concatenate(edges), axis=1), axis=0)
+    grids = [g[::order, ::order] for corners in ids.values() for g in corners.values()]
+    is_corner = np.zeros(len(fixed), dtype=bool)
+    for g in grids:
+        is_corner[g] = True
+    free = is_corner & ~fixed
+    pairs = np.concatenate(
+        [np.stack([g[:-1].ravel(), g[1:].ravel()], axis=1) for g in grids]
+        + [np.stack([g[:, :-1].ravel(), g[:, 1:].ravel()], axis=1) for g in grids]
+    )
+    pairs = np.unique(np.sort(pairs, axis=1), axis=0)
     pairs = np.concatenate([pairs, pairs[:, ::-1]])
-    free = ~fixed
     size = len(fixed)
     adjacency = scipy.sparse.csr_matrix(
         (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(size, size)
     )
-    average = scipy.sparse.diags(1.0 / np.asarray(adjacency.sum(axis=1)).ravel()) @ adjacency
-    average = average.tocsr()[free]
-    flat = nodes.transpose(1, 0, 2).reshape(size, -1)
+    degree = np.maximum(np.asarray(adjacency.sum(axis=1)).ravel(), 1)
+    average = (scipy.sparse.diags(1.0 / degree) @ adjacency).tocsr()[free]
+    sections = nodes[::order]
+    flat = sections.transpose(1, 0, 2).reshape(size, -1)
     for _ in range(_SMOOTHING_ITERATIONS):
         flat[free] = average @ flat
-    nodes = flat.reshape(size, num_ring, 3).transpose(1, 0, 2).copy()
-    # The quads of the lattice, and for order 2 also those of the cells' corner nodes
-    grids = [g for corners in ids.values() for g in corners.values()]
-    grids += [g[::order, ::order] for g in grids] if order > 1 else []
+    sections = flat.reshape(size, len(sections), 3).transpose(1, 0, 2).copy()
     quads = np.concatenate(
         [
             np.stack([g[:-1, :-1], g[1:, :-1], g[1:, 1:], g[:-1, 1:]], axis=-1).reshape(-1, 4)
             for g in grids
         ]
     )
-    ahead = np.roll(nodes, -1, axis=0) - np.roll(nodes, 1, axis=0)
+    ahead = np.roll(sections, -1, axis=0) - np.roll(sections, 1, axis=0)
     tangents = ahead / np.linalg.norm(ahead, axis=-1, keepdims=True)
-    for r in range(num_ring):
-        nodes[r] = _untangle(nodes[r], quads, free, tangents[r])
+    for r in range(len(sections)):
+        sections[r] = _untangle(sections[r], quads, free, tangents[r])
+    nodes[::order, free] = sections[:, free]
+    if order == 2:
+        _fill_mid_nodes(nodes, ids, fixed)
     return {
         name: {corner: nodes[:, grid] for corner, grid in corners.items()}
         for name, corners in ids.items()
     }
+
+
+def _fill_mid_nodes(
+    nodes: np.ndarray, ids: dict[str, dict[str, np.ndarray]], fixed: np.ndarray
+) -> None:
+    """Place the free nodes of an order-2 ring of cross sections that are not cell corners.
+
+    ``nodes`` is ``(ring, nodes, 3)``, with an even number of cross sections; the cell
+    corners are at even indices along the ring and in each patch grid. Each free node is the
+    transfinite (Coons) interpolation of its edge, face or cell at its centre: an edge
+    mid-node the mean of the edge's ends, a face node ``(sum of its edges' mid-nodes) / 2 -
+    (sum of its corners) / 4``, a cell centre ``(faces) / 2 - (edges) / 4 + (corners) / 8``.
+    Fixed nodes keep their positions. Modified in place.
+    """
+    num_ring = len(nodes)
+    patterns = sorted(itertools.product((0, 1), repeat=3), key=sum)[1:]
+    grids = [g for corners in ids.values() for g in corners.values()]
+    for pattern in patterns:
+        for grid in grids:
+            # The nodes with odd indices exactly on the axes of the pattern (1 = odd)
+            ring = np.arange(1 if pattern[0] else 0, num_ring, 2)
+            ii = np.arange(1 if pattern[1] else 0, grid.shape[0], 2)
+            jj = np.arange(1 if pattern[2] else 0, grid.shape[1], 2)
+            r, i, j = np.meshgrid(ring, ii, jj, indexing="ij")
+            keep = ~fixed[grid[i, j]]
+            r, i, j = r[keep], i[keep], j[keep]
+            if len(r) == 0:
+                continue
+            value = np.zeros((len(r), 3))
+            axes = [k for k in range(3) if pattern[k]]
+            for shift in itertools.product((-1, 0, 1), repeat=len(axes)):
+                level = sum(1 for x in shift if x)
+                if not level:
+                    continue
+                offset = [0, 0, 0]
+                for k, x in zip(axes, shift):
+                    offset[k] = x
+                weight = (-1) ** (level + 1) / 2**level
+                value += (
+                    weight * nodes[(r + offset[0]) % num_ring, grid[i + offset[1], j + offset[2]]]
+                )
+            nodes[r, grid[i, j]] = value
 
 
 def _distortion(

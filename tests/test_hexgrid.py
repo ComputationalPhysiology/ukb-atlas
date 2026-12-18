@@ -189,3 +189,35 @@ def test_lv_blocks_unchanged_by_acd(points, topo, walls):
     line = a_patch.grid[:, 0, :]
     steps = np.linalg.norm(np.diff(line, axis=1), axis=-1)
     np.testing.assert_allclose(steps, np.broadcast_to(steps[:, :1], steps.shape), rtol=1e-9)
+
+
+@pytest.mark.parametrize("phase", ["ED", "ES"])
+@pytest.mark.parametrize("n, layers", [(4, 4), (4, 6), (8, 8)])
+@pytest.mark.parametrize("triangles", [("ABC", "ACD"), ("ABC",)])
+def test_order_2_gauss_points_positive(shapes, phase, n, layers, triangles):
+    """The quadratic cells do not fold inside: positive determinants at the Gauss points."""
+    from cardiac_geometries_core.structured import Block, assemble, jacobian_determinants
+
+    points, topo = shapes[phase]
+    walls = hexgrid.wall_blocks(points, topo, n, layers, 2)
+    junction = hexgrid.junction_blocks(walls, points, topo, n, layers, 2, triangles)
+    if len(triangles) == 2:
+        # In biv the diagonal AC is interior
+        junction = [
+            b._replace(faces={f: r for f, r in b.faces.items() if r != "bridge"}) for b in junction
+        ]
+    else:
+        walls = [b for b, w in zip(walls, topo.walls) if w.kind != "rv"]
+    blocks = [
+        Block(
+            map=(lambda grid: lambda *_: grid)(b.grid),
+            n=tuple((s - 1) // 2 for s in b.grid.shape[:3]),
+            faces=b.faces,
+        )
+        for b in walls + junction
+    ]
+    roles = sorted({r for b in blocks for r in b.faces.values()})
+    markers = {r: (2, i + 1) for i, r in enumerate(roles)} | {"Wall": (3, len(roles) + 1)}
+    mesh = assemble(blocks, 2, markers)
+    det, _ = jacobian_determinants(mesh)
+    assert det.min() > 0
