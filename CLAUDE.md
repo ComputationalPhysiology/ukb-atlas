@@ -92,6 +92,20 @@ atlas.py  →  surface.py   →  clip.py      →  mesh.py
   `python -c` process via `run_gmsh` (args as JSON, so paths arrive as strings): gmsh's high
   order optimizer sporadically aborts the process with an uncaught C++ exception, which this turns
   into a retryable error. Order 1 stays in-process (tests patch gmsh there).
+- **`hextopology.py` → `hexgrid.py` → `hexmesh.py`** — `mesh --cell-type hex` (no gmsh/pyvista, so
+  `mesh.main` branches to it before anything gmsh-related). Input is `{case}_nodes.npy` (atlas
+  nodes saved by `surf`, listed under `"nodes"` in the manifest; `surface.read_hex_inputs`
+  raises `FileNotFoundError` for older folders). `hextopology` defines the blocks: one per
+  wall-spanning control element of the biv-me template, plus the junction under the RV_EPI strip
+  (a ring of cross-sections ABCD split along the diagonal AC into triangles, each three quad
+  patches). `hexgrid` evaluates the node grid of each block on the `smooth` face splines, linear
+  through the wall. `hexmesh.build` assembles them with core's `structured.assemble`, and
+  `create_hex_mesh` writes `{case}.msh` with `write_msh` only after the quality gate. Roles →
+  groups: `hexmesh.ROLES` maps block faces to the physical names (same names/ids as the tet mesh
+  of the geometry); only `biv` and `lv` are supported. In `biv` the junction cross-sections are
+  smoothed and untangled (AC bends); `lv` keeps AC straight so `SEPTAL_BRIDGE` is the template's.
+  The gate raises on any non-positive scaled Jacobian (corners; Gauss points for order 2) and warns
+  below `WARN_SCALED_JACOBIAN` = 0.03. `--layers` is validated by `build`.
 
 ### Node numbering
 

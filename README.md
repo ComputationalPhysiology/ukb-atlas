@@ -134,6 +134,35 @@ $ ukb-atlas mesh data --order 2 --char_length_max 10 --char_length_min 10
 gives a volume of the LV cavity within 0.01% of the smooth surface with fewer than 4000 cells in
 the wall, while linear elements of size 2 mm (60000 cells in the wall) are 0.1% off.
 
+### Hexahedral meshes
+
+`mesh --cell-type hex` writes a structured mesh of hexahedra instead of tetrahedra, without gmsh
+(the hex path imports neither gmsh nor pyvista):
+```
+$ ukb-atlas surf data
+$ ukb-atlas mesh data --cell-type hex
+```
+Each of the 167 control elements of the template that span the wall becomes a block of
+hexahedra, and the junction under the RV insertion is filled with blocks too, so the mesh is
+conforming. The physical groups have the names and ids of the tetrahedral mesh of the same
+geometry (for `biv`: `LV_ENDO` 1, `RV_ENDO` 2, `EPI` 3, `MV` 4, `AV` 5, `TV` 6, `PV` 7, `Wall` 8).
+Supported are the `biv` and `lv` geometries; `--clipped` and the closed geometries are not.
+`--order 2` gives quadratic (27 node) hexahedra, `--char_length_*` are ignored.
+
+The resolution is set by `surf --refine N`: each side of a control face gets `4 * 2**N` cells
+in the surface, and by default as many layers through the wall. `--layers L` sets the layers
+instead. `L` must be even with `3 L >= n + 4` for `n` cells per side, so the smallest valid values
+for `--refine 0, 1, 2, 3` are 4, 4, 8, 12; other values raise an error that names it.
+Hexahedral meshing needs the nodes of the atlas shape, which `surf` saves as `{case}_nodes.npy`;
+folders from older versions must be surfed again.
+
+In the `biv` geometry the cross-sections of the junction under the RV insertion are smoothed and
+untangled, so the diagonal surface inside the wall bends. The `lv` geometry keeps it straight, so
+its `SEPTAL_BRIDGE` is the surface of the template. Every mesh is checked before it is written:
+the scaled Jacobian at the corners (and for order 2 the Jacobian determinant at the Gauss points)
+must be positive, otherwise an error names the shape and the position and no file is written. A
+warning is logged if the minimum scaled Jacobian is below 0.03 (typically 0.04-0.08 for `biv`).
+
 We can also export labelled point clouds directly from the atlas using the `points` command
 ```
 $ ukb-atlas points data --mode -1 --std 1.5 --case both

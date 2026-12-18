@@ -7,7 +7,9 @@ the junction under the ring of strip faces) are merged into one conforming mesh 
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 
 import numpy as np
 from cardiac_geometries_core.structured import (
@@ -17,6 +19,7 @@ from cardiac_geometries_core.structured import (
     check_facets_outward,
     corner_scaled_jacobians,
     jacobian_determinants,
+    write_msh,
 )
 
 from . import hexgrid, hextopology, surface
@@ -254,3 +257,61 @@ def build(
     mesh = assemble(core_blocks, order, markers(geometry))
     check_quality(mesh, where)
     return mesh
+
+
+def describe_shape(folder: Path, case: str) -> str:
+    """Describe the shape of ``case`` in ``folder`` from the ``parameters.json`` of ``surf``.
+
+    Gives e.g. "the mean shape, case ED", used to name the shape in error messages.
+    """
+    try:
+        params = json.loads((Path(folder) / "parameters.json").read_text())
+    except (OSError, ValueError):
+        params = {}
+    if params.get("custom_points") is not None:
+        shape = "custom points"
+    elif params.get("score") is not None:
+        shape = "a PCA score vector"
+    elif params.get("mode", -1) is not None and params.get("mode", -1) >= 0:
+        shape = f"mode {params['mode']} at {params.get('std')} std"
+    elif params:
+        shape = "the mean shape"
+    else:
+        shape = "the shape"
+    return f"{shape}, case {case}"
+
+
+def create_hex_mesh(folder: Path, case: str, layers: int | None, order: int) -> Path:
+    """Build the hexahedral mesh of ``case`` from the files of ``surf`` and write it.
+
+    The file ``folder/{case}.msh`` is only written once the mesh is built and has passed
+    the quality gate, so an existing file is left alone if this raises.
+
+    Parameters
+    ----------
+    folder : Path
+        Folder written by ``ukb-atlas surf``
+    case : str
+        ``"ED"`` or ``"ES"``
+    layers : int | None
+        Layers of cells through the wall, see :func:`build`
+    order : int
+        Order of the cells (1 or 2)
+
+    Returns
+    -------
+    Path
+        The mesh file
+    """
+    folder = Path(folder)
+    inputs = surface.read_hex_inputs(folder, case)
+    logger.info(f"Building hexahedral mesh for {case} ({inputs.geometry}, {order=})")
+    mesh = build(
+        inputs.points,
+        inputs.geometry,
+        refine=inputs.refine,
+        layers=layers,
+        order=order,
+        where=describe_shape(folder, case),
+    )
+    return write_msh(mesh, folder / f"{case}.msh")

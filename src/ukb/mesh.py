@@ -114,6 +114,21 @@ def add_parser_arguments(parser: ArgumentParser) -> None:
         action="store_true",
         help="Create a clipped mesh.",
     )
+    parser.add_argument(
+        "--cell-type",
+        dest="cell_type",
+        choices=["tet", "hex"],
+        default="tet",
+        help="Cell type of the mesh: tetrahedra (gmsh) or structured hexahedra (no gmsh "
+        "needed; biv and lv geometries).",
+    )
+    parser.add_argument(
+        "--layers",
+        type=int,
+        default=None,
+        help="Hexahedral meshes only: number of layers of cells through the wall (even, "
+        "at least 4; default is the number of cells per control face side).",
+    )
 
 
 geo_template = dedent(
@@ -307,6 +322,8 @@ def main(
     verbose: bool = False,
     clipped: bool = False,
     order: int = 1,
+    cell_type: Literal["tet", "hex"] = "tet",
+    layers: int | None = None,
 ) -> None:
     """Create a gmsh mesh file from the surface mesh representation.
 
@@ -330,7 +347,29 @@ def main(
         Create a clipped mesh, by default False
     order : int, optional
         Order of the mesh elements, by default 1
+    cell_type : str, optional
+        ``"tet"`` for a tetrahedral mesh made with gmsh, or ``"hex"`` for a structured
+        hexahedral mesh (see ``ukb.hexmesh``), by default "tet"
+    layers : int, optional
+        Hexahedral meshes only: layers of cells through the wall, by default the
+        number of cells per control face side
     """
+    if cell_type == "hex":
+        if clipped:
+            raise ValueError("--clipped is not supported for hexahedra yet")
+        if (char_length_max, char_length_min) != (5.0, 5.0):
+            logger.info("--char_length_max and --char_length_min are ignored for hexahedra")
+        cases = ("ED", "ES") if case == "both" else (case,)
+        from . import hexmesh  # no gmsh or pyvista
+
+        for hex_case in cases:
+            path = hexmesh.create_hex_mesh(folder, hex_case, layers, order)
+            logger.info(f"Created mesh {path}")
+        return
+    if cell_type != "tet":
+        raise ValueError(f"Unknown cell type {cell_type!r}, expected 'tet' or 'hex'")
+    if layers is not None:
+        raise ValueError("--layers applies to --cell-type hex only")
     if case == "both":
         if clipped:
             raise ValueError("The clipped surfaces are for a single case; use --case ED or ES")
