@@ -36,8 +36,13 @@ _PREVIOUS = {"X": "ZX", "Y": "XY", "Z": "YZ"}
 _SMOOTHING_ITERATIONS = 200
 #: Regularisation of the corner areas in untangling, relative to their median
 _EPSILON = 0.05
-#: Iterations of the untangling optimiser (L-BFGS) per cross section
-_MAX_ITERATIONS = 100
+#: Iteration budget of the untangling optimiser (L-BFGS) per cross section: at least
+#: ``_MIN_ITERATIONS``, else ``_ITERATIONS_PER_FREE_NODE`` per free node; it stops earlier
+#: when converged
+_MIN_ITERATIONS = 100
+_ITERATIONS_PER_FREE_NODE = 5
+#: Relative decrease of the untangling objective per iteration below which it has converged
+_TOLERANCE = 1e-7
 
 
 class HexBlock(NamedTuple):
@@ -408,9 +413,10 @@ def _smooth_cross_sections(
     nodes of AC, both centres, the spokes and the patch interiors) are free. The free cell
     corners (every ``order``-th node across and along the ring) take equal weight
     Laplacian iterations from the Coons layout and are then untangled (see
-    :func:`_untangle`) across the ring direction. For order 2 the other free nodes are then
-    placed from the corners (see :func:`_fill_mid_nodes`), so the quadratic cells stay
-    straight inside.
+    :func:`_untangle`) across the ring direction, one cross section after the other in ring
+    order, each starting from its Laplacian layout plus the previous one's displacement.
+    For order 2 the other free nodes are then placed from the corners (see
+    :func:`_fill_mid_nodes`), so the quadratic cells stay straight inside.
     """
     ids, fixed = _cross_section_ids(counts, order)
     num_ring = patches["ABC"]["X"].shape[0]
@@ -448,8 +454,25 @@ def _smooth_cross_sections(
     )
     ahead = np.roll(sections, -1, axis=0) - np.roll(sections, 1, axis=0)
     tangents = ahead / np.linalg.norm(ahead, axis=-1, keepdims=True)
+    # Each cross section starts from its Laplacian layout moved as the previous one was moved
+    # by its untangling: neighbouring cross sections are alike, so this is close to the
+    # optimum, and it keeps them alike
+    shift = np.zeros_like(sections[0])
+    at_budget = 0
+    worst = np.inf
     for r in range(len(sections)):
-        sections[r] = _untangle(sections[r], quads, free, tangents[r])
+        moved, stopped, quality = _untangle(
+            sections[r], quads, free, tangents[r], sections[r] + shift
+        )
+        at_budget += stopped
+        worst = min(worst, quality)
+        shift = moved - sections[r]
+        sections[r] = moved
+    logger.debug(
+        f"Untangled {len(sections)} cross sections of {int(free.sum())} free nodes: "
+        f"{at_budget} stopped at the budget of {_iteration_budget(int(free.sum()))} "
+        f"iterations, minimum scaled corner {worst:.3g}"
+    )
     nodes[::order, free] = sections[:, free]
     if order == 2:
         _fill_mid_nodes(nodes, ids, fixed)
@@ -536,15 +559,33 @@ def _distortion(
     return float(value.sum()), grad
 
 
+def _iteration_budget(num_free: int) -> int:
+    """Return the most iterations of the untangling optimiser for ``num_free`` free nodes."""
+    return max(_MIN_ITERATIONS, _ITERATIONS_PER_FREE_NODE * num_free)
+
+
 def _untangle(
-    nodes: np.ndarray, quads: np.ndarray, free: np.ndarray, tangents: np.ndarray
-) -> np.ndarray:
+    nodes: np.ndarray,
+    quads: np.ndarray,
+    free: np.ndarray,
+    tangents: np.ndarray,
+    start: np.ndarray | None = None,
+) -> tuple[np.ndarray, bool, float]:
     """Untangle and smooth the free nodes of a cross section.
 
     The free nodes move to minimise the sum of the regularised condition numbers of the
     quads' corners measured across the ring (``tangents``, unit vectors per node; see
     :func:`_distortion`), a proxy for the corner scaled Jacobians of the hexahedra whose
-    edges along the ring follow the tangents.
+    edges along the ring follow the tangents. The optimiser starts from the free nodes of
+    ``start`` (by default ``nodes``), and runs until converged or for at most
+    :func:`_iteration_budget` iterations.
+
+    Returns
+    -------
+    tuple[np.ndarray, bool, float]
+        The nodes, with the free ones moved; whether the optimiser stopped at the iteration
+        budget; and the smallest scaled corner ``det(t, e1, e2) / (|e1| |e2|)`` of the quads
+        (oriented to be positive), the cross-section part of the hexahedra's scaled Jacobian
     """
     corners = np.stack([quads, np.roll(quads, -1, axis=1), np.roll(quads, 1, axis=1)], axis=2)
     p0 = nodes[corners[..., 0]]
@@ -562,14 +603,19 @@ def _untangle(
 
     result = scipy.optimize.minimize(
         objective,
-        nodes[index].ravel(),
+        (nodes if start is None else start)[index].ravel(),
         jac=True,
         method="L-BFGS-B",
-        options={"maxiter": _MAX_ITERATIONS},
+        options={"maxiter": _iteration_budget(len(index)), "ftol": _TOLERANCE},
     )
     moved = nodes.copy()
     moved[index] = result.x.reshape(-1, 3)
-    return moved
+    p0 = moved[corners[..., 0]]
+    e1, e2 = moved[corners[..., 1]] - p0, moved[corners[..., 2]] - p0
+    det = sign * np.einsum("...i,...i->...", tangents[corners[..., 0]], np.cross(e1, e2))
+    scaled = det / (np.linalg.norm(e1, axis=-1) * np.linalg.norm(e2, axis=-1))
+    # L-BFGS-B's status 1: the iteration (or evaluation) limit was reached
+    return moved, result.status == 1, float(scaled.min())
 
 
 def junction_blocks(

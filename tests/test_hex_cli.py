@@ -142,5 +142,3 @@ def test_describe_shape(tmp_path, params, expected):
 
 def test_describe_shape_without_parameters(tmp_path):
     assert hexmesh.describe_shape(tmp_path, "ES") == "the shape, case ES"
-
-

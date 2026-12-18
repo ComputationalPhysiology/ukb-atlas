@@ -221,3 +221,17 @@ def test_order_2_gauss_points_positive(shapes, phase, n, layers, triangles):
     mesh = assemble(blocks, 2, markers)
     det, _ = jacobian_determinants(mesh)
     assert det.min() > 0
+
+
+def test_untangling_logs_budget_and_minimum(points, topo, walls, caplog, monkeypatch):
+    with caplog.at_level("DEBUG", logger="ukb.hexgrid"):
+        hexgrid.junction_blocks(walls, points, topo, 4, 4, 1)
+    (message,) = [r.getMessage() for r in caplog.records if "Untangled" in r.getMessage()]
+    assert message.startswith("Untangled 80 cross sections of 17 free nodes: 0 stopped")
+    caplog.clear()
+    monkeypatch.setattr(hexgrid, "_MIN_ITERATIONS", 1)
+    monkeypatch.setattr(hexgrid, "_ITERATIONS_PER_FREE_NODE", 0)
+    with caplog.at_level("DEBUG", logger="ukb.hexgrid"):
+        hexgrid.junction_blocks(walls, points, topo, 4, 4, 1)
+    (message,) = [r.getMessage() for r in caplog.records if "Untangled" in r.getMessage()]
+    assert "80 stopped at the budget of 1 iterations" in message

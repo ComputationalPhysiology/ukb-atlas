@@ -102,6 +102,13 @@ def test_extreme_modes_build(atlas_path, mode, std):
     assert scaled_jacobians(mesh).min() > 0
 
 
+@pytest.mark.slow
+def test_build_refine_2(points):
+    mesh = hexmesh.build(points, "biv", refine=2)
+    assert mesh.cells.shape == (806912, 8)
+    assert scaled_jacobians(mesh).min() > 0.02
+
+
 def test_es_shape_builds(shapes):
     mesh = hexmesh.build(shapes.ES, "biv", layers=4, where="mean ES")
     assert scaled_jacobians(mesh).min() > 0
