@@ -17,6 +17,8 @@ import logging
 from typing import NamedTuple
 
 import numpy as np
+import scipy.optimize
+import scipy.sparse
 
 from . import hextopology, smooth
 
@@ -29,6 +31,12 @@ _ROLES = {"ABC": {"ZX": "bridge"}, "ACD": {"XY": "bridge", "ZX": "strip"}}
 #: The sides of a triangle after and before each corner
 _NEXT = {"X": "XY", "Y": "YZ", "Z": "ZX"}
 _PREVIOUS = {"X": "ZX", "Y": "XY", "Z": "YZ"}
+#: Laplacian iterations smoothing the nodes inside a cross section ABCD
+_SMOOTHING_ITERATIONS = 200
+#: Regularisation of the corner areas in untangling, relative to their median
+_EPSILON = 0.05
+#: Iterations of the untangling optimiser (L-BFGS) per cross section
+_MAX_ITERATIONS = 100
 
 
 class HexBlock(NamedTuple):
@@ -275,6 +283,244 @@ def _triangle_patches(
     return patches
 
 
+class _Ids:
+    """Allocator of consecutive node ids."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def new(self, size: int) -> np.ndarray:
+        ids = np.arange(self.count, self.count + size)
+        self.count += size
+        return ids
+
+    def line(self, start: int, end: int, cells: int) -> np.ndarray:
+        return np.concatenate([[start], self.new(cells - 1), [end]])
+
+
+def _triangle_ids(
+    xy: np.ndarray,
+    yz: np.ndarray,
+    zx: np.ndarray,
+    cells: tuple[int, int, int],
+    order: int,
+    ids: _Ids,
+) -> dict[str, np.ndarray]:
+    """Node ids of the patches of a split triangle with the given ids on its sides, laid out
+    as in :func:`_triangle_patches`."""
+    alpha, beta, gamma = (order * k for k in triangle_split(*cells))
+    centre = int(ids.new(1)[0])
+    spoke_xy = ids.line(xy[alpha], centre, beta)
+    spoke_yz = ids.line(yz[beta], centre, gamma)
+    spoke_zx = ids.line(zx[gamma], centre, alpha)
+    layout = {
+        "X": (xy[: alpha + 1], zx[gamma:][::-1], spoke_xy, spoke_zx),
+        "Y": (yz[: beta + 1], xy[alpha:][::-1], spoke_yz, spoke_xy),
+        "Z": (zx[: gamma + 1], yz[beta:][::-1], spoke_zx, spoke_yz),
+    }
+    patches = {}
+    for corner, (along_next, along_previous, spoke_next, spoke_previous) in layout.items():
+        nv, nw = len(along_next) - 1, len(along_previous) - 1
+        grid = np.full((nv + 1, nw + 1), -1)
+        grid[1:-1, 1:-1] = ids.new((nv - 1) * (nw - 1)).reshape(nv - 1, nw - 1)
+        grid[0], grid[-1], grid[:, 0], grid[:, -1] = (
+            along_previous,
+            spoke_next,
+            along_next,
+            spoke_previous,
+        )
+        patches[corner] = grid
+    return patches
+
+
+def _cross_section_ids(
+    counts: dict[str, tuple[int, int, int]], order: int
+) -> tuple[dict[str, dict[str, np.ndarray]], np.ndarray]:
+    """Node ids of the six patches of a cross section ABCD, as one lattice at node resolution.
+
+    Returns triangle -> corner -> ``(nv + 1, nw + 1)`` ids, and a mask of the nodes on the
+    sides AB, BC, CD and DA (the corners included).
+    """
+    ids = _Ids()
+    a, b, c, d = (int(x) for x in ids.new(4))
+    layers, _, m = counts["ABC"]
+    n = counts["ACD"][2]
+    sides = {
+        "AB": ids.line(a, b, order * layers),
+        "BC": ids.line(b, c, order * layers),
+        "CD": ids.line(c, d, order * layers),
+        "DA": ids.line(d, a, order * n),
+    }
+    fixed = ids.count
+    sides["AC"] = ids.line(a, c, order * m)
+    sides["CA"] = sides["AC"][::-1]
+    patches = {}
+    for name, (x, y, z) in _TRIANGLES.items():
+        patches[name] = _triangle_ids(
+            sides[x + y], sides[y + z], sides[z + x], counts[name], order, ids
+        )
+    mask = np.zeros(ids.count, dtype=bool)
+    mask[:fixed] = True
+    return patches, mask
+
+
+def _smooth_ring(
+    station_patches: list[dict[str, dict[str, np.ndarray]]],
+    counts: dict[str, tuple[int, int, int]],
+    order: int,
+) -> list[dict[str, dict[str, np.ndarray]]]:
+    """Smooth the cross sections of all stations as one closed ring.
+
+    Each cross section is smoothed once (the last of station k is the first of station
+    k + 1), so the stations get identical nodes on the cross sections they share.
+    """
+    ring = {
+        name: {
+            corner: np.concatenate([p[name][corner][:-1] for p in station_patches])
+            for corner in station_patches[0][name]
+        }
+        for name in station_patches[0]
+    }
+    smoothed = _smooth_cross_sections(ring, counts, order)
+    step = station_patches[0]["ABC"]["X"].shape[0] - 1
+    total = step * len(station_patches)
+    result = []
+    for k in range(len(station_patches)):
+        rows = np.arange(k * step, (k + 1) * step + 1) % total
+        result.append(
+            {
+                name: {c: grid[rows] for c, grid in corners.items()}
+                for name, corners in smoothed.items()
+            }
+        )
+    return result
+
+
+def _smooth_cross_sections(
+    patches: dict[str, dict[str, np.ndarray]], counts: dict[str, tuple[int, int, int]], order: int
+) -> dict[str, dict[str, np.ndarray]]:
+    """Smooth the nodes inside each cross section ABCD of the closed ring, keeping the nodes
+    on its sides.
+
+    The first axis of the patches runs once around the ring. The six patches of a cross
+    section are one quad lattice at node resolution; its nodes off the sides AB, BC, CD and
+    DA (the interior nodes of AC, both centres, the spokes and the patch interiors) take
+    equal weight Laplacian iterations from the Coons layout, and are then untangled (see
+    :func:`_untangle`) across the ring direction, taken from the sides of the neighbouring
+    cross sections.
+    """
+    ids, fixed = _cross_section_ids(counts, order)
+    num_ring = patches["ABC"]["X"].shape[0]
+    nodes = np.zeros((num_ring, len(fixed), 3))
+    edges = []
+    for name, corners in ids.items():
+        for corner, grid in corners.items():
+            nodes[:, grid] = patches[name][corner]
+            edges.append(np.stack([grid[:-1].ravel(), grid[1:].ravel()], axis=1))
+            edges.append(np.stack([grid[:, :-1].ravel(), grid[:, 1:].ravel()], axis=1))
+    pairs = np.unique(np.sort(np.concatenate(edges), axis=1), axis=0)
+    pairs = np.concatenate([pairs, pairs[:, ::-1]])
+    free = ~fixed
+    size = len(fixed)
+    adjacency = scipy.sparse.csr_matrix(
+        (np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(size, size)
+    )
+    average = scipy.sparse.diags(1.0 / np.asarray(adjacency.sum(axis=1)).ravel()) @ adjacency
+    average = average.tocsr()[free]
+    flat = nodes.transpose(1, 0, 2).reshape(size, -1)
+    for _ in range(_SMOOTHING_ITERATIONS):
+        flat[free] = average @ flat
+    nodes = flat.reshape(size, num_ring, 3).transpose(1, 0, 2).copy()
+    # The quads of the lattice, and for order 2 also those of the cells' corner nodes
+    grids = [g for corners in ids.values() for g in corners.values()]
+    grids += [g[::order, ::order] for g in grids] if order > 1 else []
+    quads = np.concatenate(
+        [
+            np.stack([g[:-1, :-1], g[1:, :-1], g[1:, 1:], g[:-1, 1:]], axis=-1).reshape(-1, 4)
+            for g in grids
+        ]
+    )
+    ahead = np.roll(nodes, -1, axis=0) - np.roll(nodes, 1, axis=0)
+    tangents = ahead / np.linalg.norm(ahead, axis=-1, keepdims=True)
+    for r in range(num_ring):
+        nodes[r] = _untangle(nodes[r], quads, free, tangents[r])
+    return {
+        name: {corner: nodes[:, grid] for corner, grid in corners.items()}
+        for name, corners in ids.items()
+    }
+
+
+def _distortion(
+    nodes: np.ndarray, tangents: np.ndarray, corners: np.ndarray, sign: float, epsilon: float
+) -> tuple[float, np.ndarray]:
+    """Sum of the regularised condition numbers of the corners of quads swept along the
+    ring, and its gradient with respect to the nodes.
+
+    A corner at node 0 with edges e1 (to the next corner) and e2 (to the previous one) has
+    ``(|e1|^2 + |e2|^2) / (2 h)``, with ``h = (d + sqrt(d^2 + epsilon^2)) / 2`` and
+    ``d = sign * det(t, e1, e2)``, ``t`` the ring tangent at node 0. It is smallest for a
+    square corner at right angles to the ring, and ``h`` keeps it finite for inverted
+    corners, so minimising it untangles (Escobar et al. 2003, simultaneous untangling and
+    smoothing).
+    """
+    p0 = nodes[corners[..., 0]]
+    e1, e2 = nodes[corners[..., 1]] - p0, nodes[corners[..., 2]] - p0
+    t = tangents[corners[..., 0]]
+    d = sign * np.einsum("...i,...i->...", t, np.cross(e1, e2))
+    root = np.sqrt(d**2 + epsilon**2)
+    h = 0.5 * (d + root)
+    size = np.einsum("...i,...i->...", e1, e1) + np.einsum("...i,...i->...", e2, e2)
+    value = size / (2 * h)
+    factor = (value / h * 0.5 * (1 + d / root))[..., None]
+    g1 = e1 / h[..., None] - factor * sign * np.cross(e2, t)
+    g2 = e2 / h[..., None] - factor * sign * np.cross(t, e1)
+    parts = np.stack([-g1 - g2, g1, g2], axis=-2)
+    grad = np.stack(
+        [
+            np.bincount(corners.ravel(), parts[..., k].ravel(), minlength=len(nodes))
+            for k in range(3)
+        ],
+        axis=1,
+    )
+    return float(value.sum()), grad
+
+
+def _untangle(
+    nodes: np.ndarray, quads: np.ndarray, free: np.ndarray, tangents: np.ndarray
+) -> np.ndarray:
+    """Untangle and smooth the free nodes of a cross section.
+
+    The free nodes move to minimise the sum of the regularised condition numbers of the
+    quads' corners measured across the ring (``tangents``, unit vectors per node; see
+    :func:`_distortion`), a proxy for the corner scaled Jacobians of the hexahedra whose
+    edges along the ring follow the tangents.
+    """
+    corners = np.stack([quads, np.roll(quads, -1, axis=1), np.roll(quads, 1, axis=1)], axis=2)
+    p0 = nodes[corners[..., 0]]
+    e1, e2 = nodes[corners[..., 1]] - p0, nodes[corners[..., 2]] - p0
+    volume = np.einsum("...i,...i->...", tangents[corners[..., 0]], np.cross(e1, e2))
+    sign = 1.0 if np.median(volume) > 0 else -1.0
+    epsilon = _EPSILON * float(np.median(np.abs(volume)))
+    index = np.flatnonzero(free)
+    work = nodes.copy()
+
+    def objective(x: np.ndarray) -> tuple[float, np.ndarray]:
+        work[index] = x.reshape(-1, 3)
+        value, grad = _distortion(work, tangents, corners, sign, epsilon)
+        return value, grad[index].ravel()
+
+    result = scipy.optimize.minimize(
+        objective,
+        nodes[index].ravel(),
+        jac=True,
+        method="L-BFGS-B",
+        options={"maxiter": _MAX_ITERATIONS},
+    )
+    moved = nodes.copy()
+    moved[index] = result.x.reshape(-1, 3)
+    return moved
+
+
 def junction_blocks(
     walls: list[HexBlock],
     points: np.ndarray,
@@ -290,6 +536,11 @@ def junction_blocks(
     its corners X, Y and Z (ABC: A, B, C; ACD: A, C, D). The u axis runs along the ring;
     a patch's face on its corner's next side (X -> Y, Y -> Z, Z -> X) is w0 and on its
     previous side v0.
+
+    With both triangles the nodes inside each cross section ABCD (AC included) are
+    smoothed and untangled, keeping the sides AB, BC, CD and DA (see
+    :func:`_smooth_cross_sections`). With ABC only, AC stays straight and nothing is
+    smoothed.
 
     Parameters
     ----------
@@ -325,17 +576,25 @@ def junction_blocks(
     counts = {"ABC": (layers, layers, m), "ACD": (m, layers, n)}
     count = order * n + 1
     blocks = []
-    for k, st in enumerate(topo.stations):
+    station_patches = []
+    for st in topo.stations:
         ab = _column(walls, st.lv)[:, ::-1]  # A -> B
         bc = _column(walls, st.septum)  # B -> C
         cd = _column(walls, st.rv)  # C -> D
         da = _strip_lines(_face_nodes(points, topo.grids[st.strip], count), st.a_side, st.a_reverse)
         ac = _segment(ab[:, 0], bc[:, -1], order * m)
         lines = {"AB": ab, "BC": bc, "CD": cd, "DA": da, "AC": ac, "CA": ac[:, ::-1]}
+        patches = {}
         for name in triangles:
             x, y, z = _TRIANGLES[name]
             sides = {"XY": lines[x + y], "YZ": lines[y + z], "ZX": lines[z + x]}
-            patches = _triangle_patches(sides, counts[name], order)
+            patches[name] = _triangle_patches(sides, counts[name], order)
+        station_patches.append(patches)
+    if set(triangles) == set(_TRIANGLES):
+        station_patches = _smooth_ring(station_patches, counts, order)
+    for k, patches in enumerate(station_patches):
+        for name in triangles:
+            x, y, z = _TRIANGLES[name]
             roles = _ROLES[name]
             for corner, label in zip("XYZ", (x, y, z)):
                 faces = {}
@@ -345,7 +604,9 @@ def junction_blocks(
                     faces["v0"] = roles[_PREVIOUS[corner]]
                 blocks.append(
                     HexBlock(
-                        f"junction station {k}, {name} patch at {label}", patches[corner], faces
+                        f"junction station {k}, {name} patch at {label}",
+                        patches[name][corner],
+                        faces,
                     )
                 )
     return blocks
