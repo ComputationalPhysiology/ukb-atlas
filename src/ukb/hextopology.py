@@ -201,25 +201,29 @@ def topology(points: np.ndarray, tpl: template.Template | None = None) -> Topolo
     strips: list[int] = []
     pending: list[tuple[int, int, int, WallKind]] = []
     for el in sorted(faces_of):
-        s = faces_of[el]
-        if set(s) == {0, 1}:
-            pair = (_face_region(grids[s[0]], node_regions), _face_region(grids[s[1]], node_regions))
+        faces = faces_of[el]
+        if set(faces) == {0, 1}:
+            pair = (
+                _face_region(grids[faces[0]], node_regions),
+                _face_region(grids[faces[1]], node_regions),
+            )
             if pair not in _KINDS:
                 raise ValueError(f"Element {el} has regions {pair}, which is not a wall element")
-            pending.append((el, s[0], s[1], _KINDS[pair]))
-        elif len(s) == 1 and next(iter(s)) == 1:
-            f = next(iter(s.values()))
+            pending.append((el, faces[0], faces[1], _KINDS[pair]))
+        elif len(faces) == 1 and next(iter(faces)) == 1:
+            f = next(iter(faces.values()))
             if _face_region(grids[f], node_regions) != "RV_EPI":
                 raise ValueError(f"Element {el} has one face, which is not on RV_EPI")
             strips.append(f)
         else:
-            raise ValueError(f"Element {el} has faces with xi3 = {sorted(s)}")
+            raise ValueError(f"Element {el} has faces with xi3 = {sorted(faces)}")
 
     # (inner edge, outer edge) of every side -> the walls with that side
     by_side: dict[tuple[frozenset[int], frozenset[int]], list[int]] = collections.defaultdict(list)
-    for w, (_, fi, fo, _) in enumerate(pending):
+    for wi, (_, fi, fo, _) in enumerate(pending):
         for side in SIDES:
-            by_side[(_key(side_nodes(grids[fi], side)), _key(side_nodes(grids[fo], side)))].append(w)
+            inner_key = _key(side_nodes(grids[fi], side))
+            by_side[(inner_key, _key(side_nodes(grids[fo], side)))].append(wi)
     for el, fi, fo, kind in pending:
         sides = {}
         for side in SIDES:
@@ -241,12 +245,10 @@ def topology(points: np.ndarray, tpl: template.Template | None = None) -> Topolo
         if w.kind != "septum"
     }
     inner_side = collections.defaultdict(list)
-    outer_septum = collections.defaultdict(list)
     for i, w in enumerate(walls):
         for s in SIDES:
             if w.kind == "septum":
                 inner_side[_key(side_nodes(grids[w.inner], s))].append((i, s))
-                outer_septum[_key(side_nodes(grids[w.outer], s))].append((i, s))
 
     # One station per strip face, each with its A line in the direction of its strip grid
     found = []
@@ -275,7 +277,8 @@ def topology(points: np.ndarray, tpl: template.Template | None = None) -> Topolo
         found.append((f, a_side, (lv_i, lv_s), septa[0], (rv_i, rv_s)))
 
     # Order the stations around the ring. The grids of the strip faces do not all run the same way
-    # along the ring, so the first station sets the direction and the next ones follow by continuity.
+    # along the ring, so the first station sets the direction and the next ones follow by
+    # continuity.
     def ends(st):
         nodes = side_nodes(grids[st[0]], st[1])
         return int(nodes[0]), int(nodes[-1])
