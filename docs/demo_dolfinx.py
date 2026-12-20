@@ -61,7 +61,6 @@ print(markers)
 gmsh.finalize()
 
 
-pyvista.start_xvfb()
 vtk_mesh = dolfinx.plot.vtk_mesh(mesh, mesh.topology.dim)
 grid = pyvista.UnstructuredGrid(*vtk_mesh)
 plotter = pyvista.Plotter()
@@ -144,7 +143,6 @@ markers = {
 print(markers)
 gmsh.finalize()
 
-pyvista.start_xvfb()
 vtk_mesh2 = dolfinx.plot.vtk_mesh(mesh2, mesh2.topology.dim)
 grid2 = pyvista.UnstructuredGrid(*vtk_mesh2)
 plotter2 = pyvista.Plotter()
@@ -259,7 +257,6 @@ gmsh.finalize()
 
 # and visualize it
 
-pyvista.start_xvfb()
 vtk_mesh_clipped = dolfinx.plot.vtk_mesh(mesh_clipped, mesh_clipped.topology.dim)
 grid_clipped = pyvista.UnstructuredGrid(*vtk_mesh_clipped)
 p5 = pyvista.Plotter()

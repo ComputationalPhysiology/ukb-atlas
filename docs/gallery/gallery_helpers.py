@@ -32,7 +32,7 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)
 warnings.filterwarnings("ignore", category=pv.PyVistaDeprecationWarning)
 warnings.filterwarnings("ignore", message="Consider using IPython.display.IFrame")
 # Offscreen-rendering fallbacks (no X server, no EGL) are logged by VTK; they are noise here.
-# pyvista < 0.44 (e.g. in the DOLFINx 0.9 docs image) has no vtk_verbosity.
+# Older pyvista (< 0.44) has no vtk_verbosity.
 if hasattr(pv, "vtk_verbosity"):
     pv.vtk_verbosity("off")
 
