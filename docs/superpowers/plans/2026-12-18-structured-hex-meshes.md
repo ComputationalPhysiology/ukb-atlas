@@ -8,9 +8,9 @@
 - Each of the 167 wall-spanning control elements of the biv-me template becomes one block of hexahedra. Its node grid is evaluated on `smooth`'s per-face splines and is linear through the wall.
 - The junction under the RV_EPI strip is a closed ring of 20 stations. At each station the cross-section ABCD is split along the diagonal AC into triangles ABC and ACD, each three quad patches, swept along the ring as blocks.
 - cardiac-geometries-core's `assemble` merges the blocks into a `Mesh`, and its `write_msh` writes the file.
-- Task 1 makes core's assembler and two quality checks public; it ships with the `mesh_backend` rename as core 3.0.0.
+- Task 1 makes core's assembler and two quality checks public; it ships with the `mesh_backend` rename as core 2.1.0.
 
-**Tech Stack:** Python ≥ 3.11, numpy, scipy, meshio (tests), cardiac-geometries-core ≥ 3.0 (`structured` package), pytest.
+**Tech Stack:** Python ≥ 3.11, numpy, scipy, meshio (tests), cardiac-geometries-core ≥ 2.1 (`structured` package), pytest.
 
 **Spec:** `docs/superpowers/specs/2026-12-18-structured-hex-meshes-design.md` (ukb-atlas)
 
@@ -29,7 +29,7 @@
 - **Style:**
   - ukb: `from __future__ import annotations`, ruff (line 100, E/F), numpydoc docstrings, `logger = logging.getLogger(__name__)`. `pre-commit run --all` must pass before each commit.
   - core: its own pre-commit config (py310 target).
-- **Dependency:** `cardiac-geometries-core>=3.0` (numpy-only). The hex path imports neither gmsh nor pyvista.
+- **Dependency:** `cardiac-geometries-core>=2.1` (numpy-only). The hex path imports neither gmsh nor pyvista.
 - **The tetrahedral path is unchanged** and stays the default (`cell_type="tet"`).
 - **Physical groups** have the same names and ids as the tet mesh of the same geometry: surfaces get tags 1..k in `surface.RECIPES[geometry].surfaces` order, and the volume `Wall` gets k + 1. For biv: `LV_ENDO 1, RV_ENDO 2, EPI 3, MV 4, AV 5, TV 6, PV 7, Wall 8`.
 - **Resolution:**
@@ -315,7 +315,7 @@ def junction_blocks(walls: list[HexBlock], points, topo, n: int, layers: int, or
 
 **Files:**
 - Create: `src/ukb/hexmesh.py`
-- Modify: `pyproject.toml` (add `"cardiac-geometries-core>=3.0"` to `dependencies`)
+- Modify: `pyproject.toml` (add `"cardiac-geometries-core>=2.1"` to `dependencies`)
 - Test: `tests/test_hexmesh.py`
 
 **Interfaces:**
@@ -408,4 +408,4 @@ def check_quality(mesh: Mesh, where: str) -> None: ...
 - [ ] **Step 4: Run the full suite.** `pytest -q` passes with no failures, and `pre-commit run --all` is clean.
 - [ ] **Step 5: Commit** ("mesh: --cell-type hex writes structured hexahedral meshes").
 
-Releasing core 3.0.0 and ukb-atlas 2.2.0 (version bumps, tags, pushes) is Henrik's. ukb-atlas's CI cannot install `cardiac-geometries-core>=3.0` until core 3.0.0 is on PyPI.
+Releasing core 2.1.0 and ukb-atlas 2.2.0 (version bumps, tags, pushes) is Henrik's. ukb-atlas's CI cannot install `cardiac-geometries-core>=2.1` until core 2.1.0 is on PyPI.

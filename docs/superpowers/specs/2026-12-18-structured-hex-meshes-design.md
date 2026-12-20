@@ -43,14 +43,14 @@ type through `ukb()` to `ukb-atlas mesh`.
 - Python ≥ 3.11, ruff (line 100, E/F), numpydoc, module loggers; lazy imports of optional extras.
 - CLI convention (CLAUDE.md): argparse dest names must match `mesh.main`'s keyword arguments.
 - The pipeline stays file-based: `mesh` reads only what `surf` wrote into the folder.
-- New dependency: `cardiac-geometries-core>=3.0` (numpy-only; gmsh is its optional extra). Reuse its
+- New dependency: `cardiac-geometries-core>=2.1` (numpy-only; gmsh is its optional extra). Reuse its
   `structured` package — `Mesh`/`PhysicalGroup`, `write_msh` (MSH 2.2, also order 2), `scaled_jacobians`,
   `check_conforming` and the group checks — rather than copying them.
 - Two checks this needs exist in core only as test helpers: outward boundary facets
   (`tests/structured/_helpers.py::assert_facets_outward`) and Jacobians at the Gauss points of order-2
   cells (`scaled_jacobians` checks corners only). **My call:** make both public functions of
   `cardiac_geometries_core.structured.quality` in a small core PR first, released with the
-  `mesh_backend` rename as core 3.0.0; ukb-atlas then requires `>=3.0`.
+  `mesh_backend` rename as core 2.1.0; ukb-atlas then requires `>=2.1`.
 
 ## Approaches considered
 
