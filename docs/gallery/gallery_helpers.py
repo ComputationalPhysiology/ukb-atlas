@@ -32,7 +32,9 @@ warnings.filterwarnings("ignore", category=RuntimeWarning)
 warnings.filterwarnings("ignore", category=pv.PyVistaDeprecationWarning)
 warnings.filterwarnings("ignore", message="Consider using IPython.display.IFrame")
 # Offscreen-rendering fallbacks (no X server, no EGL) are logged by VTK; they are noise here.
-pv.vtk_verbosity("off")
+# pyvista < 0.44 (e.g. in the DOLFINx 0.9 docs image) has no vtk_verbosity.
+if hasattr(pv, "vtk_verbosity"):
+    pv.vtk_verbosity("off")
 
 _CELL_TYPES = {
     3: {"tetra": pv.CellType.TETRA, "hexahedron": pv.CellType.HEXAHEDRON},
@@ -166,7 +168,7 @@ def show_row(cases: list[tuple[str, dict]]) -> None:
     for col, (_, facets) in enumerate(meshes):
         plotter.subplot(0, col)
         for name in names:
-            part = facets.extract_cells(facets.cell_data["marker"] == name)
+            part = facets.extract_cells(np.flatnonzero(facets.cell_data["marker"] == name))
             if part.n_cells == 0:
                 continue
             plotter.add_mesh(part, color=colours[name], show_edges=True)
