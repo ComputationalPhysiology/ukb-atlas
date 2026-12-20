@@ -51,7 +51,9 @@ msh_file = folder / "ED.msh"
 gmsh.initialize()
 gmsh.model.add("Mesh from file")
 gmsh.merge(str(msh_file))
-mesh, ct, ft = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh, ct, ft = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft is not None
 markers = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
@@ -97,7 +99,9 @@ subprocess.run(["ukb-atlas", "mesh", str(folder), "--cell-type", "hex"])
 gmsh.initialize()
 gmsh.model.add("Hexahedral mesh from file")
 gmsh.merge(str(msh_file))
-mesh_hex, ct_hex, ft_hex = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh_hex, ct_hex, ft_hex = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft_hex is not None
 markers_hex = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
@@ -131,7 +135,9 @@ msh_file = folder_mode_1 / "ED.msh"
 gmsh.initialize()
 gmsh.model.add("Mesh from file")
 gmsh.merge(str(msh_file))
-mesh2, ct2, ft2 = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh2, ct2, ft2 = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft2 is not None
 markers = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
@@ -242,7 +248,9 @@ msh_file = folder / "ED_clipped.msh"
 gmsh.initialize()
 gmsh.model.add("Mesh from file")
 gmsh.merge(str(msh_file))
-mesh_clipped, ct_clipped, ft_clipped = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh_clipped, ct_clipped, ft_clipped = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft_clipped is not None
 markers_clipped = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
