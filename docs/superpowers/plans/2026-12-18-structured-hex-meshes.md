@@ -110,6 +110,7 @@
 from cardiac_geometries_core import structured
 from cardiac_geometries_core.structured import check_facets_outward, jacobian_determinants
 
+
 @pytest.mark.parametrize("order", [1, 2])
 def test_jacobian_determinants_give_the_slab_volume(order):
     mesh = structured.slab(lx=2.0, ly=3.0, lz=0.5, dx=0.5, cell_type="hexahedron", order=order)
@@ -117,28 +118,39 @@ def test_jacobian_determinants_give_the_slab_volume(order):
     assert det.shape == (len(mesh.cells), len(w)) and det.min() > 0
     assert (det * w).sum() == pytest.approx(3.0)
 
+
 def test_jacobian_determinants_tetrahedra_volume():
     mesh = structured.slab(lx=2.0, ly=3.0, lz=0.5, dx=0.5, cell_type="tetrahedron", order=2)
     det, w = jacobian_determinants(mesh)
     assert (det * w).sum() == pytest.approx(3.0)
+
 
 def test_inverted_hexahedron_has_negative_determinant():
     mesh = structured.slab(lx=1.0, ly=1.0, lz=1.0, dx=1.0, cell_type="hexahedron")
     flipped = dataclasses.replace(mesh, cells=mesh.cells[:, [4, 5, 6, 7, 0, 1, 2, 3]])
     assert jacobian_determinants(flipped)[0].max() < 0
 
+
 def test_check_facets_outward_passes_and_names_a_reversed_group():
     mesh = structured.slab(lx=1.0, ly=1.0, lz=1.0, dx=0.5, cell_type="hexahedron")
     check_facets_outward(mesh)
     i, g = next((i, g) for i, g in enumerate(mesh.groups) if g.dim == 2)
     bad = dataclasses.replace(g, entities=g.entities[:, [0, 3, 2, 1]])
-    broken = dataclasses.replace(mesh, groups=mesh.groups[:i] + (bad,) + mesh.groups[i + 1:])
+    broken = dataclasses.replace(mesh, groups=mesh.groups[:i] + (bad,) + mesh.groups[i + 1 :])
     with pytest.raises(ValueError, match=f"{g.name}: {len(g.entities)} of {len(g.entities)}"):
         check_facets_outward(broken)
 
+
 def test_public_exports():
-    for name in ["Block", "assemble", "check_conforming", "check_facets_outward",
-                 "corner_scaled_jacobians", "jacobian_determinants", "scaled_jacobians"]:
+    for name in [
+        "Block",
+        "assemble",
+        "check_conforming",
+        "check_facets_outward",
+        "corner_scaled_jacobians",
+        "jacobian_determinants",
+        "scaled_jacobians",
+    ]:
         assert name in structured.__all__ and hasattr(structured, name)
 ```
 
@@ -205,32 +217,39 @@ Use slab keyword names as `structured.slab` defines them; adjust only the spelli
 WallKind = Literal["septum", "lv", "rv"]
 SIDES = ("i0", "i4", "j0", "j4")  # face-grid side i == 0, i == 4, j == 0, j == 4
 
+
 class WallElement(NamedTuple):
-    element: int              # control element number
+    element: int  # control element number
     kind: WallKind
-    inner: int                # face row in the grids (xi3 = 0)
-    outer: int                # face row in the grids (xi3 = 1)
-    sides: dict[str, str]     # side -> "MV" | "AV" | "TV" | "PV" | "junction"; interior sides absent
+    inner: int  # face row in the grids (xi3 = 0)
+    outer: int  # face row in the grids (xi3 = 1)
+    sides: dict[str, str]  # side -> "MV" | "AV" | "TV" | "PV" | "junction"; interior sides absent
+
 
 class StationSide(NamedTuple):
-    wall: int                 # index into Topology.walls
-    side: str                 # one of SIDES
-    reverse: bool             # True if the side's grid index runs against the ring direction
+    wall: int  # index into Topology.walls
+    side: str  # one of SIDES
+    reverse: bool  # True if the side's grid index runs against the ring direction
+
 
 class Station(NamedTuple):
-    strip: int                # face row of the strip face
-    a_side: str               # the strip face's side on the A line (shared with the lv element)
-    lv: StationSide           # its outer side is the A line, inner side the B line
-    septum: StationSide       # inner side the B line, outer side the C line
-    rv: StationSide           # inner side the C line, outer side the D line
+    strip: int  # face row of the strip face
+    a_side: str  # the strip face's side on the A line (shared with the lv element)
+    lv: StationSide  # its outer side is the A line, inner side the B line
+    septum: StationSide  # inner side the B line, outer side the C line
+    rv: StationSide  # inner side the C line, outer side the D line
+
 
 class Topology(NamedTuple):
-    grids: np.ndarray         # (354, 5, 5) node indices, from smooth.face_grids
+    grids: np.ndarray  # (354, 5, 5) node indices, from smooth.face_grids
     walls: list[WallElement]
-    stations: list[Station]   # in ring order; station k ends where station k + 1 starts (cyclic)
+    stations: list[Station]  # in ring order; station k ends where station k + 1 starts (cyclic)
+
 
 def topology(points: np.ndarray, tpl: template.Template | None = None) -> Topology: ...
-def side_nodes(grid: np.ndarray, side: str) -> np.ndarray: ...  # the 5 node indices along a side, increasing grid index
+def side_nodes(
+    grid: np.ndarray, side: str
+) -> np.ndarray: ...  # the 5 node indices along a side, increasing grid index
 ```
 
 The ring direction of a station is the strip face's increasing grid index along its `a_side`. Any element that matches no pattern in the facts section raises `ValueError`.
@@ -262,19 +281,30 @@ The ring direction of a station is the strip face's increasing grid index along 
 - Produces:
 
 ```python
-def cells_per_side(refine: int) -> int: ...                 # 4 * 2**refine
-def diagonal_cells(n: int, layers: int) -> int: ...          # m (facts section); ValueError otherwise
+def cells_per_side(refine: int) -> int: ...  # 4 * 2**refine
+def diagonal_cells(n: int, layers: int) -> int: ...  # m (facts section); ValueError otherwise
 def triangle_split(a: int, b: int, c: int) -> tuple[int, int, int]: ...  # (alpha, beta, gamma)
 def coons(u0: np.ndarray, u1: np.ndarray, v0: np.ndarray, v1: np.ndarray) -> np.ndarray: ...
 
-class HexBlock(NamedTuple):
-    label: str                # e.g. "lv element 37", "junction station 4, ABC patch at B"
-    grid: np.ndarray          # (order*nu + 1, order*nv + 1, order*nw + 1, 3)
-    faces: dict[str, str]     # "u0".."w1" -> role; faces not listed are interior
 
-def wall_blocks(points, topo, n: int, layers: int, order: int) -> list[HexBlock]: ...       # one per topo.walls entry, same order
-def junction_blocks(walls: list[HexBlock], points, topo, n: int, layers: int, order: int,
-                    triangles: tuple[str, ...] = ("ABC", "ACD")) -> list[HexBlock]: ...
+class HexBlock(NamedTuple):
+    label: str  # e.g. "lv element 37", "junction station 4, ABC patch at B"
+    grid: np.ndarray  # (order*nu + 1, order*nv + 1, order*nw + 1, 3)
+    faces: dict[str, str]  # "u0".."w1" -> role; faces not listed are interior
+
+
+def wall_blocks(
+    points, topo, n: int, layers: int, order: int
+) -> list[HexBlock]: ...  # one per topo.walls entry, same order
+def junction_blocks(
+    walls: list[HexBlock],
+    points,
+    topo,
+    n: int,
+    layers: int,
+    order: int,
+    triangles: tuple[str, ...] = ("ABC", "ACD"),
+) -> list[HexBlock]: ...
 ```
 
 - **`diagonal_cells`.** The error message is `f"layers must be even with 3 * layers >= {n + 4} (the smallest valid value is {smallest}); got {layers}"`.
@@ -324,10 +354,20 @@ def junction_blocks(walls: list[HexBlock], points, topo, n: int, layers: int, or
 
 ```python
 HEX_GEOMETRIES = ("biv", "lv")
-ROLES: dict[str, dict[str, str | None]]   # geometry -> role -> physical name (None: interior)
-def markers(geometry: str) -> dict[str, tuple[int, int]]: ...   # name -> (dim, tag), tags as in Global Constraints
-def build(points: np.ndarray, geometry: str = "biv", refine: int = 0, layers: int | None = None,
-          order: int = 1, where: str = "the shape") -> Mesh: ...
+ROLES: dict[str, dict[str, str | None]]  # geometry -> role -> physical name (None: interior)
+
+
+def markers(
+    geometry: str,
+) -> dict[str, tuple[int, int]]: ...  # name -> (dim, tag), tags as in Global Constraints
+def build(
+    points: np.ndarray,
+    geometry: str = "biv",
+    refine: int = 0,
+    layers: int | None = None,
+    order: int = 1,
+    where: str = "the shape",
+) -> Mesh: ...
 def check_blocks(blocks: list[HexBlock], where: str) -> None: ...
 def check_quality(mesh: Mesh, where: str) -> None: ...
 ```

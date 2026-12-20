@@ -120,3 +120,93 @@ def test_read_hex_inputs_old_folder(tmp_path, atlas_path):
     path.write_text(json.dumps(manifest))
     with pytest.raises(FileNotFoundError, match="rerun `ukb-atlas surf`"):
         surface.read_hex_inputs(tmp_path, "ED")
+
+
+@pytest.mark.parametrize("refine", [0, 1])
+def test_surf_writes_landmarks(tmp_path, atlas_path, refine):
+    import json
+
+    import ukb.cli
+
+    ukb.cli.main(
+        [
+            "surf",
+            str(tmp_path),
+            "--case",
+            "ED",
+            "--cache-dir",
+            str(atlas_path.parent),
+            "--refine",
+            str(refine),
+        ]
+    )
+    path = tmp_path / "landmarks_ED.json"
+    lm = json.loads(path.read_text())
+    assert set(lm) == {"insertion", "rv_freewall", "rv_septum", "valves"}
+    assert len(lm["insertion"]) == 80
+    manifest = json.loads((tmp_path / surface.MANIFEST).read_text())
+    assert manifest["landmarks"] == {"ED": "landmarks_ED.json"}
+    # The landmarks lie on the written surfaces: every insertion point is a node of the RV septum
+    import meshio
+
+    septum = meshio.read(tmp_path / "RV_SEPTUM_ED.stl").points
+    d = np.linalg.norm(septum[None, :, :] - np.array(lm["insertion"])[:, None, :], axis=2).min(
+        axis=1
+    )
+    assert d.max() < 1e-4
+
+
+def test_surf_lv_writes_no_landmarks(tmp_path, atlas_path):
+    import ukb.cli
+
+    ukb.cli.main(
+        [
+            "surf",
+            str(tmp_path),
+            "--case",
+            "ED",
+            "--cache-dir",
+            str(atlas_path.parent),
+            "--geometry",
+            "lv",
+        ]
+    )
+    assert not (tmp_path / "landmarks_ED.json").exists()
+
+
+def _points(folder, name="LV_EPI_ED.stl"):
+    meshio = pytest.importorskip("meshio")
+    return np.asarray(meshio.read(folder / name).points)
+
+
+def test_surface_score_changes_ukb_shape(tmp_path, atlas_path):
+    surface.main(tmp_path / "a", mode=-1, case="ED", cache_dir=atlas_path.parent)
+    surface.main(
+        tmp_path / "b", score=np.r_[3.0, np.zeros(24)], case="ED", cache_dir=atlas_path.parent
+    )
+    a, b = _points(tmp_path / "a"), _points(tmp_path / "b")
+    assert a.shape == b.shape
+    assert np.abs(a - b).max() > 1.0
+
+
+def test_surface_score_matches_custom_points(tmp_path, atlas_path):
+    from ukb import atlas
+
+    s = np.r_[1.0, -2.0, np.zeros(23)]
+    surface.main(tmp_path / "a", score=s, case="ED", cache_dir=atlas_path.parent)
+    points = atlas.generate_points(filename=atlas_path, score=s)
+    surface.main(tmp_path / "b", custom_points=points, case="ED", cache_dir=atlas_path.parent)
+    assert np.array_equal(_points(tmp_path / "a"), _points(tmp_path / "b"))
+
+
+def test_cli_score(tmp_path, atlas_path):
+    from ukb import cli
+
+    cache = str(atlas_path.parent)
+    cli.main(
+        ["surf", str(tmp_path / "a"), "--score", "3", "0", "--case", "ED", "--cache-dir", cache]
+    )
+    surface.main(tmp_path / "b", score=np.array([3.0, 0.0]), case="ED", cache_dir=atlas_path.parent)
+    assert np.array_equal(_points(tmp_path / "a"), _points(tmp_path / "b"))
+    params = json.loads((tmp_path / "a" / "parameters.json").read_text())
+    assert params["score"] == [3.0, 0.0]

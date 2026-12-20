@@ -6,7 +6,7 @@ from argparse import ArgumentParser
 
 import numpy as np
 import logging
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from . import atlas, smooth, template
 
@@ -94,6 +94,16 @@ def add_parser_arguments(parser: ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--score",
+        type=float,
+        nargs="+",
+        default=None,
+        help=(
+            "PCA scores (in standard deviations, one per mode from mode 0) "
+            "to generate the shape from. Overrides --mode and --std."
+        ),
+    )
+    parser.add_argument(
         "--burns-path",
         type=Path,
         default=None,
@@ -172,6 +182,8 @@ def main(
         raise NotImplementedError(atlas.ALL_NOT_SUPPORTED)
 
     folder.mkdir(exist_ok=True, parents=True)
+    if score is not None:  # a list from the command line
+        score = np.asarray(score, dtype=float)
 
     args_json = json.dumps(
         {
@@ -217,6 +229,7 @@ def main(
                 filename=filename,
                 mode=mode,
                 std=std,
+                score=score,
             )
 
     if case == "both":
@@ -230,6 +243,7 @@ def main(
     recipe = RECIPES[geometry]
     files: dict[str, dict[str, list[str]]] = {}
     nodes: dict[str, str] = {}
+    landmark_files: dict[str, str] = {}
     for c in cases:
         files[c] = {}
         # The unrefined atlas points are what the hexahedral mesher starts from
@@ -247,8 +261,15 @@ def main(
                 template.extract(case_points, [region], template=case_template).write(str(path))
                 logger.info(f"Saved {path}")
                 files[c][name].append(path.name)
+        if recipe.has_rv:
+            path = folder / f"landmarks_{c}.json"
+            path.write_text(json.dumps(template.landmarks(case_points, case_template)))
+            logger.info(f"Saved {path}")
+            landmark_files[c] = path.name
 
-    write_manifest(folder, geometry, recipe.volumes, files, refine=refine, nodes=nodes)
+    write_manifest(
+        folder, geometry, recipe.volumes, files, landmark_files, refine=refine, nodes=nodes
+    )
 
 
 class Recipe(NamedTuple):
@@ -264,6 +285,11 @@ class Recipe(NamedTuple):
 
     surfaces: dict[str, tuple[str, ...]]
     volumes: dict[str, tuple[str, ...]]
+
+    @property
+    def has_rv(self) -> bool:
+        """Whether the geometry has the RV free wall, and so the RV landmarks."""
+        return any("RV_FREEWALL" in regions for regions in self.surfaces.values())
 
 
 VALVE_CAPS = {
@@ -325,6 +351,7 @@ def write_manifest(
     geometry: str,
     volumes: dict[str, tuple[str, ...]],
     files: dict[str, dict[str, list[str]]],
+    landmarks: dict[str, str] | None = None,
     refine: int = 0,
     nodes: dict[str, str] | None = None,
 ) -> None:
@@ -338,21 +365,26 @@ def write_manifest(
     path = folder / MANIFEST
     cases: dict[str, dict[str, list[str]]] = {}
     old_nodes: dict[str, str] = {}
+    landmark_files: dict[str, str] = {}
     if path.exists():
         old = json.loads(path.read_text())
         # Manifests from before the refine level was recorded were refine 0
         if old.get("geometry") == geometry and old.get("refine", 0) == refine:
             cases = old["cases"]
             old_nodes = old.get("nodes", {})
+            landmark_files = old.get("landmarks", {})
     cases.update(files)
     old_nodes.update(nodes or {})
-    manifest = {
+    landmark_files.update(landmarks or {})
+    manifest: dict[str, Any] = {
         "geometry": geometry,
         "refine": refine,
         "volumes": volumes,
         "cases": cases,
         "nodes": {c: f for c, f in old_nodes.items() if c in cases},
     }
+    if landmark_files:
+        manifest["landmarks"] = landmark_files
     path.write_text(json.dumps(manifest, indent=4))
 
 
