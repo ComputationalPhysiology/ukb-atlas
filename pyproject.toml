@@ -42,6 +42,8 @@ docs = [
     "trame-vuetify",
     "ipywidgets",
     "gmsh",
+    "meshio",
+    "matplotlib",
 ]
 
 
