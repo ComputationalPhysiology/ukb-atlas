@@ -15,5 +15,8 @@ UKB-Atlas
 .. automodule:: ukb.mesh
     :members:
 
+.. automodule:: ukb.hexmesh
+    :members:
+
 .. automodule:: ukb.cli
     :members:

@@ -142,6 +142,8 @@ the wall, while linear elements of size 2 mm (60000 cells in the wall) are 0.1% 
 $ ukb-atlas surf data
 $ ukb-atlas mesh data --cell-type hex
 ```
+The [geometry gallery](docs/gallery/index.md) shows the hexahedral and tetrahedral meshes side
+by side.
 Each of the 167 control elements of the template that span the wall becomes a block of
 hexahedra, and the junction under the RV insertion is filled with blocks too, so the mesh is
 conforming. The physical groups have the names and ids of the tetrahedral mesh of the same

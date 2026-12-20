@@ -23,7 +23,9 @@ import numpy as np
 import pyvista as pv
 from IPython.display import HTML, display
 
-from ukb import clip, mesh, surface
+import ukb.clip as clip
+import ukb.mesh as mesh
+import ukb.surface as surface
 
 pv.OFF_SCREEN = True
 warnings.filterwarnings("ignore", category=RuntimeWarning)
