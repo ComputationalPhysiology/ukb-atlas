@@ -312,6 +312,9 @@ def set_mesh_options(gmsh, char_length_max: float, char_length_min: float, order
     # Placing the high order nodes on the faceted surfaces can invert elements,
     # which the high order optimizer untangles
     gmsh.option.setNumber("Mesh.HighOrderOptimize", int(order > 1))
+    # gmsh 5 writes MSH 4.2 by default, which meshio (and older readers) cannot read;
+    # 4.1 is what gmsh 4 wrote, so the files stay the same across gmsh versions
+    gmsh.option.setNumber("Mesh.MshFileVersion", 4.1)
 
 
 def main(
