@@ -15,14 +15,16 @@ import numpy as np
 from cardiac_geometries_core.structured import (
     Block,
     Mesh,
+    PhysicalGroup,
     assemble,
     check_facets_outward,
     corner_scaled_jacobians,
     jacobian_determinants,
+    lv_surface_blocks,
     write_msh,
 )
 
-from . import hexgrid, hextopology, surface
+from . import clip, hexgrid, hextopology, meridian, surface, template
 
 logger = logging.getLogger(__name__)
 
@@ -315,3 +317,146 @@ def create_hex_mesh(folder: Path, case: str, layers: int | None, order: int) -> 
         where=describe_shape(folder, case),
     )
     return write_msh(mesh, folder / f"{case}.msh")
+
+
+# --- clipped LV-only ------------------------------------------------------------------------
+
+#: Physical groups of the clipped LV-only mesh, ``name -> (dim, tag)``: the ``lv`` geometry's
+#: surfaces with ``BASE`` in place of the valves
+CLIPPED_LV_MARKERS: dict[str, tuple[int, int]] = {
+    "LV_ENDO": (2, 1),
+    "EPI": (2, 2),
+    "RV_SEPTUM": (2, 3),
+    "SEPTAL_BRIDGE": (2, 4),
+    "BASE": (2, 5),
+    "Wall": (3, 6),
+}
+#: Groups of core's LV blocks, renamed to :data:`CLIPPED_LV_MARKERS` after assembly
+_LV_BLOCK_MARKERS = {"ENDO": (2, 1), "EPI": (2, 2), "BASE": (2, 5), "MYOCARDIUM": (3, 6)}
+
+
+def cell_size(points: np.ndarray, refine: int) -> float:
+    """The cell size (mm) of the hexahedral meshes at ``refine``: the median edge of the
+    atlas's ``LV_ENDO`` triangles (a 4 x 4 split of the control faces) over ``2**refine``."""
+    endo = template.extract(points, ["LV_ENDO"])
+    tri = endo.cells_dict["triangle"]
+    p = np.asarray(endo.points)
+    edges = np.concatenate([p[tri[:, k]] - p[tri[:, (k + 1) % 3]] for k in range(3)])
+    return float(np.median(np.linalg.norm(edges, axis=1))) / 2**refine
+
+
+def _split_outer(mesh: Mesh, outer) -> tuple[PhysicalGroup, ...]:
+    """Rename the groups of core's LV blocks and split ``EPI`` by the atlas region nearest to
+    each face (``outer``: the clipped outer wall with the cell data ``region``)."""
+    groups = []
+    for g in mesh.groups:
+        if g.name == "EPI":
+            centres = mesh.points[g.entities[:, :4]].mean(axis=1)
+            cells = np.atleast_1d(outer.find_closest_cell(centres))
+            region = np.asarray(outer.cell_data["region"])[cells]
+            for index, name in enumerate(meridian.REGIONS_OUTER):
+                group = meridian.OUTER_GROUPS[name]
+                dim, tag = CLIPPED_LV_MARKERS[group]
+                groups.append(PhysicalGroup(group, dim, tag, g.entities[region == index]))
+        else:
+            name = {"ENDO": "LV_ENDO", "MYOCARDIUM": "Wall"}.get(g.name, g.name)
+            dim, tag = CLIPPED_LV_MARKERS[name]
+            groups.append(PhysicalGroup(name, dim, tag, g.entities))
+    return tuple(sorted(groups, key=lambda g: (g.dim, g.tag)))
+
+
+def build_clipped_lv(
+    points: np.ndarray,
+    origin: np.ndarray,
+    normal: np.ndarray,
+    refine: int = 0,
+    layers: int | None = None,
+    order: int = 1,
+    where: str = "the shape",
+) -> Mesh:
+    """Build the clipped LV-only hexahedral mesh of an atlas shape.
+
+    The LV endocardium and outer wall are clipped with the plane (:mod:`ukb.meridian`) and
+    filled with core's LV layout (:func:`~cardiac_geometries_core.structured.lv_surface_blocks`:
+    4 wall blocks and an O-grid cap at the apex). The base lies on the plane.
+
+    Parameters
+    ----------
+    points : np.ndarray
+        Node coordinates of the atlas shape, shape ``(5810, 3)``
+    origin, normal : np.ndarray
+        The clip plane; the normal points from the apex to the base
+    refine : int
+        Sets the cell size (:func:`cell_size`), by default 0
+    layers : int | None
+        Cells through the wall, by default from the wall thickness at the base
+    order : int
+        Order of the cells (1 or 2), by default 1
+    where : str
+        Description of the shape and case, used in error messages
+
+    Returns
+    -------
+    Mesh
+        The mesh, with the physical groups of :data:`CLIPPED_LV_MARKERS`
+
+    Raises
+    ------
+    ValueError
+        If the plane does not cut the LV into a cup (e.g. it passes through the valves), the
+        surfaces are not star-shaped around the long axis, or the mesh has an inverted cell
+        (the message contains ``where``)
+    """
+    if order not in (1, 2):
+        raise ValueError(f"Only order 1 or 2 is supported, got {order}")
+    origin = np.asarray(origin, dtype=float)
+    normal = np.asarray(normal, dtype=float)
+    normal = normal / np.linalg.norm(normal)
+    endo, outer = meridian.clipped_lv(points, max(2, refine + 1), origin, normal, where)
+    f = meridian.frame(endo, origin, normal)
+    inner_map = meridian.MeridianSurface(endo, f, where=where)
+    outer_map = meridian.MeridianSurface(outer, f, where=where)
+    try:
+        blocks = lv_surface_blocks(
+            inner_map.point, outer_map.point, cell_size(points, refine), layers=layers
+        )
+        mesh = assemble(blocks, order, _LV_BLOCK_MARKERS)
+    except ValueError as e:
+        raise ValueError(f"{where}: {e}") from e
+    mesh = Mesh(mesh.points, mesh.cells, mesh.cell_type, mesh.order, _split_outer(mesh, outer))
+    check_quality(mesh, where)
+    return mesh
+
+
+def create_clipped_hex_mesh(folder: Path, case: str, layers: int | None, order: int) -> Path:
+    """Build the clipped hexahedral mesh of ``case`` and write ``folder/{case}_clipped.msh``.
+
+    Reads the atlas nodes saved by ``surf`` and the plane saved by ``clip``. The file is only
+    written once the mesh has passed the quality gate.
+
+    Raises
+    ------
+    ValueError
+        For a geometry other than ``lv``, or see :func:`build_clipped_lv`
+    FileNotFoundError
+        If ``clip`` was not run for ``case``
+    """
+    folder = Path(folder)
+    inputs = surface.read_hex_inputs(folder, case)
+    if inputs.geometry != "lv":
+        raise ValueError(
+            "Clipped hexahedral meshes are only supported for the lv geometry, "
+            f"{folder} has {inputs.geometry!r}"
+        )
+    origin, normal = clip.read_plane(folder, case)
+    logger.info(f"Building clipped hexahedral mesh for {case} (lv, {order=})")
+    mesh = build_clipped_lv(
+        inputs.points,
+        origin,
+        normal,
+        refine=inputs.refine,
+        layers=layers,
+        order=order,
+        where=describe_shape(folder, case),
+    )
+    return write_msh(mesh, folder / f"{case}_clipped.msh")
