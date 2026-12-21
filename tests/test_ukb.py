@@ -138,6 +138,8 @@ def test_generate_mesh(tmp_path, atlas_path):
     assert not (tmp_path / "ED.msh").exists()
     ukb.cli.main(["mesh", str(tmp_path), "--case", "ED"])
     assert (tmp_path / "ED.msh").exists()
+    # MSH 4.1 whatever the gmsh version (gmsh 5 defaults to 4.2, which meshio cannot read)
+    assert (tmp_path / "ED.msh").read_text().splitlines()[1].split()[0] == "4.1"
     assert physical_names(tmp_path / "ED.msh") == {
         ("LV_ENDO", 2),
         ("RV_ENDO", 2),

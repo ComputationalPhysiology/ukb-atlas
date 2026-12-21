@@ -51,7 +51,9 @@ msh_file = folder / "ED.msh"
 gmsh.initialize()
 gmsh.model.add("Mesh from file")
 gmsh.merge(str(msh_file))
-mesh, ct, ft = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh, ct, ft = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft is not None
 markers = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
@@ -59,7 +61,6 @@ print(markers)
 gmsh.finalize()
 
 
-pyvista.start_xvfb()
 vtk_mesh = dolfinx.plot.vtk_mesh(mesh, mesh.topology.dim)
 grid = pyvista.UnstructuredGrid(*vtk_mesh)
 plotter = pyvista.Plotter()
@@ -83,6 +84,40 @@ else:
     figure = p.screenshot("facet_tags_biv.png")
 
 
+# ## Hexahedral mesh
+#
+# The same surfaces can also be meshed with hexahedra. This does not use gmsh: the mesh is built
+# from the control mesh of the template, and the physical groups have the same names and ids as
+# in the tetrahedral mesh. The resolution is set by `surf --refine` (and `mesh --layers` for the
+# number of cells through the wall); `--char_length_*` are ignored.
+
+subprocess.run(["ukb-atlas", "mesh", str(folder), "--cell-type", "hex"])
+
+# The hexahedral mesh is written to the same file, so we load it in the same way
+
+gmsh.initialize()
+gmsh.model.add("Hexahedral mesh from file")
+gmsh.merge(str(msh_file))
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh_hex, ct_hex, ft_hex = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft_hex is not None
+markers_hex = {
+    gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
+}
+print(mesh_hex.topology.cell_type, markers_hex)
+gmsh.finalize()
+
+vtk_bmesh_hex = dolfinx.plot.vtk_mesh(mesh_hex, ft_hex.dim, ft_hex.indices)
+bgrid_hex = pyvista.UnstructuredGrid(*vtk_bmesh_hex)
+bgrid_hex.cell_data["Facet tags"] = ft_hex.values
+bgrid_hex.set_active_scalars("Facet tags")
+p_hex = pyvista.Plotter(window_size=[800, 800])
+p_hex.add_mesh(bgrid_hex, show_edges=True)
+if not pyvista.OFF_SCREEN:
+    p_hex.show()
+else:
+    figure = p_hex.screenshot("facet_tags_biv_hex.png")
+
 # Now lets us perturb the mean shape with the second mode
 
 folder_mode_1 = Path("data-mode-1")
@@ -99,14 +134,15 @@ msh_file = folder_mode_1 / "ED.msh"
 gmsh.initialize()
 gmsh.model.add("Mesh from file")
 gmsh.merge(str(msh_file))
-mesh2, ct2, ft2 = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh2, ct2, ft2 = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft2 is not None
 markers = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
 print(markers)
 gmsh.finalize()
 
-pyvista.start_xvfb()
 vtk_mesh2 = dolfinx.plot.vtk_mesh(mesh2, mesh2.topology.dim)
 grid2 = pyvista.UnstructuredGrid(*vtk_mesh2)
 plotter2 = pyvista.Plotter()
@@ -210,7 +246,9 @@ msh_file = folder / "ED_clipped.msh"
 gmsh.initialize()
 gmsh.model.add("Mesh from file")
 gmsh.merge(str(msh_file))
-mesh_clipped, ct_clipped, ft_clipped = dolfinx.io.gmshio.model_to_mesh(gmsh.model, comm, 0)
+mesh_data = dolfinx.io.gmsh.model_to_mesh(gmsh.model, comm, 0)
+mesh_clipped, ct_clipped, ft_clipped = mesh_data.mesh, mesh_data.cell_tags, mesh_data.facet_tags
+assert ft_clipped is not None
 markers_clipped = {
     gmsh.model.getPhysicalName(*v): tuple(reversed(v)) for v in gmsh.model.getPhysicalGroups()
 }
@@ -219,7 +257,6 @@ gmsh.finalize()
 
 # and visualize it
 
-pyvista.start_xvfb()
 vtk_mesh_clipped = dolfinx.plot.vtk_mesh(mesh_clipped, mesh_clipped.topology.dim)
 grid_clipped = pyvista.UnstructuredGrid(*vtk_mesh_clipped)
 p5 = pyvista.Plotter()

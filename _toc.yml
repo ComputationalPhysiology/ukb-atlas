@@ -1,6 +1,15 @@
 format: jb-book
 root: README
 parts:
+  - caption: Geometry gallery
+    chapters:
+    - file: docs/gallery/index
+      sections:
+      - file: docs/gallery/biv
+      - file: docs/gallery/lv
+      - file: docs/gallery/closed
+      - file: docs/gallery/clipped
+      - file: docs/gallery/shapes
   - caption: Demo
     chapters:
     - file: docs/demo_dolfinx.py

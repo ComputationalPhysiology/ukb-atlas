@@ -10,7 +10,7 @@ license = {file = "LICENSE"}
 requires-python = ">= 3.11"
 readme = "README.md"
 dependencies = [
-    "h5py", "meshio", "numpy", "scipy", "requests",
+    "h5py", "meshio", "numpy", "scipy", "requests", "cardiac-geometries-core>=2.1",
 ]
 
 [project.scripts]
@@ -21,7 +21,7 @@ test = [
     "pytest",
     "pytest-cov",
     "pyvista",
-    "gmsh",
+    "gmsh<5",  # gmsh 5 high-order optimizer fails on macOS (test_mesh_order)
 
 ]
 dev = [
@@ -32,7 +32,7 @@ pyvista = [
     "pyvista",
 ]
 gmsh = [
-    "gmsh",
+    "gmsh<5",  # gmsh 5 high-order optimizer fails on macOS (test_mesh_order)
 ]
 docs = [
     "jupyter-book<2.0",
@@ -41,7 +41,9 @@ docs = [
     "pyvista[all]>=0.43.0",
     "trame-vuetify",
     "ipywidgets",
-    "gmsh",
+    "gmsh<5",  # gmsh 5 high-order optimizer fails on macOS (test_mesh_order)
+    "meshio",
+    "matplotlib",
 ]
 
 
@@ -56,6 +58,7 @@ test = "pytest"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: slow tests (deselect with -m 'not slow')"]
 
 
 [tool.mypy]

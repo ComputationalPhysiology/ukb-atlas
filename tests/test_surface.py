@@ -5,7 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from ukb import surface, template
+import ukb.cli
+from ukb import atlas, surface, template
 
 
 @pytest.mark.parametrize("name", list(surface.RECIPES))
@@ -70,6 +71,55 @@ def test_read_manifest_without_volumes(tmp_path):
     (tmp_path / surface.MANIFEST).write_text(json.dumps(manifest))
     _, volumes = surface.read_manifest(tmp_path, "ED")
     assert volumes == {name: list(s) for name, s in surface.BIV.volumes.items()}
+
+
+def _surf(folder, atlas_path, case, refine):
+    ukb.cli.main(
+        [
+            "surf",
+            str(folder),
+            "--case",
+            case,
+            "--refine",
+            str(refine),
+            "--cache-dir",
+            str(atlas_path.parent),
+        ]
+    )
+
+
+def test_surf_writes_nodes(tmp_path, atlas_path):
+    _surf(tmp_path, atlas_path, "ED", 1)
+    expected = atlas.generate_points(atlas_path, mode=-1).ED
+    np.testing.assert_array_equal(np.load(tmp_path / "ED_nodes.npy"), expected)
+    manifest = json.loads((tmp_path / surface.MANIFEST).read_text())
+    assert manifest["refine"] == 1
+    assert manifest["nodes"] == {"ED": "ED_nodes.npy"}
+    inputs = surface.read_hex_inputs(tmp_path, "ED")
+    np.testing.assert_array_equal(inputs.points, expected)
+    assert inputs.geometry == "biv"
+    assert inputs.refine == 1
+
+
+def test_resurf_other_refine_drops_old_cases(tmp_path, atlas_path):
+    _surf(tmp_path, atlas_path, "ED", 1)
+    _surf(tmp_path, atlas_path, "ES", 0)
+    manifest = json.loads((tmp_path / surface.MANIFEST).read_text())
+    assert set(manifest["cases"]) == {"ES"}
+    assert manifest["nodes"] == {"ES": "ES_nodes.npy"}
+    assert manifest["refine"] == 0
+    with pytest.raises(FileNotFoundError):
+        surface.read_hex_inputs(tmp_path, "ED")
+
+
+def test_read_hex_inputs_old_folder(tmp_path, atlas_path):
+    _surf(tmp_path, atlas_path, "ED", 0)
+    path = tmp_path / surface.MANIFEST
+    manifest = json.loads(path.read_text())
+    del manifest["nodes"]
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(FileNotFoundError, match="rerun `ukb-atlas surf`"):
+        surface.read_hex_inputs(tmp_path, "ED")
 
 
 @pytest.mark.parametrize("refine", [0, 1])
