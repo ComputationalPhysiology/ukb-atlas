@@ -1,11 +1,21 @@
+from __future__ import annotations
+
 from argparse import ArgumentParser
 from pathlib import Path
 from typing import Literal
+import json
 import logging
+
+import numpy as np
 
 from . import surface
 
 logger = logging.getLogger(__name__)
+
+#: The plane of the last ``clip``, as ``{"case", "origin", "normal"}``
+CLIP_FILE = "clip.json"
+#: The surfaces making up the outer wall of the clipped LV-only geometry
+LV_OUTER = ("EPI", "RV_SEPTUM", "SEPTAL_BRIDGE")
 
 
 def add_parser_arguments(parser: ArgumentParser) -> None:
@@ -107,6 +117,29 @@ def default_normal() -> tuple[float, float, float]:
     return -0.7160843664428893, 0.544394641424108, 0.4368725838557541
 
 
+def read_plane(folder: Path, case: str) -> tuple[np.ndarray, np.ndarray]:
+    """Return the clip plane of ``case`` written by ``ukb-atlas clip``: origin and unit normal.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``clip`` was not run in ``folder``
+    ValueError
+        If ``clip`` was run for another case
+    """
+    path = Path(folder) / CLIP_FILE
+    if not path.exists():
+        raise FileNotFoundError(f"No clip plane in {folder}: run `ukb-atlas clip` first")
+    data = json.loads(path.read_text())
+    if data["case"] != case:
+        raise ValueError(
+            f"{folder} was clipped for {data['case']}, not {case}: "
+            f"run `ukb-atlas clip --case {case}`"
+        )
+    normal = np.asarray(data["normal"], dtype=float)
+    return np.asarray(data["origin"], dtype=float), normal / np.linalg.norm(normal)
+
+
 def main(
     folder: Path,
     case: Literal["ED", "ES"] = "ED",
@@ -165,15 +198,18 @@ def main(
         return
 
     files, _ = surface.read_manifest(folder, case)
-    missing = {"LV_ENDO", "RV_ENDO", "EPI"} - set(files)
+    is_lv = "RV_ENDO" not in files
+    required = {"LV_ENDO", "EPI"} | ({"RV_SEPTUM", "SEPTAL_BRIDGE"} if is_lv else {"RV_ENDO"})
+    missing = required - set(files)
     if missing:
         raise ValueError(
-            f"clip only supports the biv geometries, the surfaces in {folder} lack {missing}"
+            f"clip supports the biv and lv geometries, the surfaces in {folder} lack {missing}"
         )
 
-    def read(name: str):
-        logger.info(f"Reading {', '.join(map(str, files[name]))}")
-        return pv.merge([pv.read(path) for path in files[name]])
+    def read(*names: str):
+        paths = [path for name in names for path in files[name]]
+        logger.info(f"Reading {', '.join(map(str, paths))}")
+        return pv.merge([pv.read(path) for path in paths])
 
     lv = read("LV_ENDO")
     lv_clip = lv.clip(normal=normal, origin=origin, invert=True).triangulate()
@@ -181,17 +217,26 @@ def main(
     pv.save_meshio(folder / "lv_clipped.ply", lv_clip)
     logger.info(f"Saved {folder / 'lv_clipped.ply'}")
 
-    rv = read("RV_ENDO")
-    if smooth:
-        logger.info("Smoothing RV")
-        rv = rv.smooth(n_iter=smooth_iter, relaxation_factor=smooth_relaxation)
-    rv_clip = rv.clip(normal=normal, origin=origin, invert=True).triangulate()
-    rv_clip.compute_normals(inplace=True, flip_normals=False)
-    logger.info(f"Saving {folder / 'rv_clipped.ply'}")
-    pv.save_meshio(folder / "rv_clipped.ply", rv_clip)
+    if not is_lv:
+        rv = read("RV_ENDO")
+        if smooth:
+            logger.info("Smoothing RV")
+            rv = rv.smooth(n_iter=smooth_iter, relaxation_factor=smooth_relaxation)
+        rv_clip = rv.clip(normal=normal, origin=origin, invert=True).triangulate()
+        rv_clip.compute_normals(inplace=True, flip_normals=False)
+        logger.info(f"Saving {folder / 'rv_clipped.ply'}")
+        pv.save_meshio(folder / "rv_clipped.ply", rv_clip)
 
-    epi = read("EPI")
+    epi = read(*LV_OUTER) if is_lv else read("EPI")
     epi_clip = epi.clip(normal=normal, origin=origin, invert=True).triangulate()
     epi_clip.compute_normals(inplace=True, flip_normals=False)
     logger.info(f"Saving {folder / 'epi_clipped.ply'}")
     pv.save_meshio(folder / "epi_clipped.ply", epi_clip)
+
+    plane = {
+        "case": case,
+        "origin": [float(x) for x in origin],
+        "normal": [float(x) for x in normal],
+    }
+    (folder / CLIP_FILE).write_text(json.dumps(plane, indent=2))
+    logger.info(f"Saved the clip plane to {folder / CLIP_FILE}")
