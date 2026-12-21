@@ -15,6 +15,7 @@ built from the control mesh of the template, without gmsh:
 | `lv` | ✓ | ✓ |
 | `biv-closed`, `lv-closed` | ✓ | not supported |
 | `biv` clipped (`clip`, then `mesh --clipped`) | ✓ | not supported |
+| `lv` clipped (`clip`, then `mesh --clipped --cell-type hex`) | not supported | ✓ |
 
 Unless a page says otherwise, the views show the mean shape at end-diastole (ED), with the
 default resolution (`surf --refine 0`, `mesh --char_length_max 5 --char_length_min 5`, linear
@@ -23,5 +24,5 @@ cells).
 - [BiV](biv.py)
 - [LV](lv.py)
 - [Closed geometries](closed.py)
-- [Clipped BiV](clipped.py)
+- [Clipped BiV and LV](clipped.py)
 - [Shapes](shapes.py)
