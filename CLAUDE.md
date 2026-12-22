@@ -118,6 +118,17 @@ atlas.py  →  surface.py   →  clip.py      →  mesh.py
   `structured.lv_surface_blocks` lays its LV layout (4 wall blocks + O-grid cap) on the two maps;
   `EPI` faces are split by nearest region. Groups: `hexmesh.CLIPPED_LV_MARKERS`. Writes
   `{case}_clipped.msh` after the same quality gate.
+- **`meridian.clipped_biv` + `raycast` → `hexmesh.build_clipped_biv`** — `mesh --clipped
+  --cell-type hex` on biv. The base is `hexmesh.BIV_HEX_BASE_OFFSET` (10 mm) below `clip.json`'s
+  plane: near the base the RV wall leaves the septum along the LV normal, which core's layout
+  cannot mesh. Core's `structured.biv_surface_blocks` (>= 2.3) gets the LV endo/outer
+  `MeridianSurface` maps, the two edges from `meridian.region_edge` (RV_SEPTUM/SEPTAL_BRIDGE =
+  RV insertion, SEPTAL_BRIDGE/LV_EPI = epicardial seam), and the RV free wall / RV epi as ray
+  casts (`raycast.ray_surface`: vtkStaticCellLocator, nearest crossing, intersected in double
+  precision so shared nodes merge; targets clipped `meridian.RAY_MARGIN` above the plane so rays
+  in the base plane hit), with `base_turn=0.5` and rays bent toward the RV epicardium within
+  `BEND_DISTANCE` of the insertion. Order 2 straightens the few cells that fold
+  (`_straighten_inverted`). Groups: `hexmesh.CLIPPED_BIV_MARKERS` (the clipped tet mesh's).
 
 ### Node numbering
 
