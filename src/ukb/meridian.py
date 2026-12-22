@@ -25,6 +25,7 @@ from . import smooth, template
 
 if TYPE_CHECKING:
     import pyvista as pv
+    from cardiac_geometries_core.structured.biv import EdgeCurve
 
 logger = logging.getLogger(__name__)
 
@@ -118,28 +119,199 @@ def clipped_lv(
         If a clipped surface is not one cup with its rim on the plane (the plane passes
         through the valves, misses the LV or has its normal flipped)
     """
-    import pyvista as pv
-
     origin = np.asarray(origin, dtype=float)
     normal = np.asarray(normal, dtype=float)
     normal = normal / np.linalg.norm(normal)
     refined, tpl = smooth.refine(points, level)
+    return _clipped_lv(refined, tpl, origin, normal, where)
 
-    endo_mesh = template.extract(refined, ["LV_ENDO"], tpl)
-    endo = _polydata(endo_mesh.points, endo_mesh.cells_dict["triangle"])
+
+def _region_surface(refined: np.ndarray, tpl, regions: tuple[str, ...]) -> pv.PolyData:
+    """The template regions as one surface, with the cell data ``region`` (index in
+    ``regions``)."""
+    import pyvista as pv
+
     parts = []
-    for index, region in enumerate(REGIONS_OUTER):
+    for index, region in enumerate(regions):
         m = template.extract(refined, [region], tpl)
         part = _polydata(m.points, m.cells_dict["triangle"])
         part.cell_data["region"] = np.full(part.n_cells, index)
         parts.append(part)
-    outer = pv.merge(parts, merge_points=True).clean()
-    if not isinstance(outer, pv.PolyData):
-        outer = outer.extract_surface()
+    surf = pv.merge(parts, merge_points=True).clean() if len(parts) > 1 else parts[0]
+    if not isinstance(surf, pv.PolyData):
+        surf = surf.extract_surface()
+    return surf
+
+
+def _clipped_lv(
+    refined: np.ndarray, tpl, origin: np.ndarray, normal: np.ndarray, where: str
+) -> tuple[pv.PolyData, pv.PolyData]:
+    endo = _region_surface(refined, tpl, ("LV_ENDO",))
+    outer = _region_surface(refined, tpl, REGIONS_OUTER)
     return (
         _clip_cup(endo, origin, normal, "endocardium", where),
         _clip_cup(outer, origin, normal, "outer wall", where),
     )
+
+
+#: Distance (mm) above the base plane to which the RV ray targets reach, so that the free-wall
+#: rays in the base plane still hit them
+RAY_MARGIN = 5.0
+
+
+class ClippedBiV(NamedTuple):
+    """The clipped surfaces of the BiV hexahedral mesh (:func:`clipped_biv`)."""
+
+    #: The LV endocardium, a cup on the plane
+    endo: pv.PolyData
+    #: The LV outer wall (``LV_EPI``, ``RV_SEPTUM``, ``SEPTAL_BRIDGE``; cell data ``region``)
+    outer: pv.PolyData
+    #: ``RV_FREEWALL`` reaching :data:`RAY_MARGIN` above the plane
+    rv_endo_rays: pv.PolyData
+    #: ``RV_EPI`` reaching :data:`RAY_MARGIN` above the plane
+    rv_epi_rays: pv.PolyData
+    #: ``RV_EPI`` clipped at the plane
+    rv_epi: pv.PolyData
+
+
+def _clip_sheet(
+    surf: pv.PolyData, origin: np.ndarray, normal: np.ndarray, name: str, where: str
+) -> pv.PolyData:
+    import pyvista as pv
+
+    clipped = surf.clip(normal=normal, origin=origin, invert=True).triangulate().clean()
+    if not isinstance(clipped, pv.PolyData):
+        clipped = clipped.extract_surface()
+    parts = len(np.unique(clipped.connectivity()["RegionId"])) if clipped.n_cells else 0
+    if parts != 1:
+        raise ValueError(
+            f"{where}: the clipped {name} is not one piece ({parts} parts); check the clip "
+            "plane or move it toward the apex"
+        )
+    return clipped
+
+
+def clipped_biv(
+    points: np.ndarray, level: int, origin: np.ndarray, normal: np.ndarray, where: str
+) -> ClippedBiV:
+    """Clip the surfaces of the BiV hexahedral mesh of an atlas shape with a plane.
+
+    Parameters
+    ----------
+    points : np.ndarray
+        Atlas node coordinates, shape ``(5810, 3)``
+    level : int
+        Refinement level of the surfaces (:func:`ukb.smooth.refine`)
+    origin, normal : np.ndarray
+        The base plane; the part on the side the normal points to is removed
+    where : str
+        Description of the shape and case, used in error messages
+
+    Returns
+    -------
+    ClippedBiV
+        The LV endocardium and outer wall as :func:`clipped_lv`, and the RV surfaces
+
+    Raises
+    ------
+    ValueError
+        As :func:`clipped_lv`, or if a clipped RV surface is not one piece
+    """
+    origin = np.asarray(origin, dtype=float)
+    normal = np.asarray(normal, dtype=float)
+    normal = normal / np.linalg.norm(normal)
+    refined, tpl = smooth.refine(points, level)
+    endo, outer = _clipped_lv(refined, tpl, origin, normal, where)
+    free_wall = _region_surface(refined, tpl, ("RV_FREEWALL",))
+    rv_epi = _region_surface(refined, tpl, ("RV_EPI",))
+    above = origin + RAY_MARGIN * normal
+    return ClippedBiV(
+        endo,
+        outer,
+        _clip_sheet(free_wall, above, normal, "RV endocardium", where),
+        _clip_sheet(rv_epi, above, normal, "RV epicardium", where),
+        _clip_sheet(rv_epi, origin, normal, "RV epicardium", where),
+    )
+
+
+def region_edge(
+    outer: pv.PolyData,
+    region_a: str,
+    region_b: str,
+    surface: MeridianSurface,
+    f: Frame,
+    where: str,
+) -> EdgeCurve:
+    """The boundary between two regions of the outer wall, as an edge curve of core's BiV
+    layout in the ``(t, theta)`` of ``surface``.
+
+    The boundary is the edges shared by a triangle of each region; it must be one open curve
+    with both ends on the surface's rim (the base). ``t`` of each point is that of the nearest
+    point on its meridian; the ends are set to ``t = 1``. The curve runs from the end with the
+    larger theta, ``sigma`` by 3D arc length.
+
+    Raises
+    ------
+    ValueError
+        If the boundary is not one open curve ending on the rim (the message contains ``where``)
+    """
+    from cardiac_geometries_core.structured.biv import EdgeCurve
+
+    tri = outer.regular_faces
+    region = np.asarray(outer.cell_data["region"])
+    ia, ib = REGIONS_OUTER.index(region_a), REGIONS_OUTER.index(region_b)
+    owners: dict[tuple[int, int], set[int]] = {}
+    for c, (i, j, k) in enumerate(tri):
+        for a, b in ((i, j), (j, k), (k, i)):
+            owners.setdefault((min(a, b), max(a, b)), set()).add(int(region[c]))
+    neighbours: dict[int, list[int]] = {}
+    for (a, b), regions in owners.items():
+        if regions == {ia, ib}:
+            neighbours.setdefault(int(a), []).append(int(b))
+            neighbours.setdefault(int(b), []).append(int(a))
+
+    def fail(reason: str) -> ValueError:
+        return ValueError(
+            f"{where}: the boundary between {region_a} and {region_b} is not one open curve "
+            f"ending on the base ({reason}); check the clip plane or move it toward the apex"
+        )
+
+    ends = [v for v, nb in neighbours.items() if len(nb) == 1]
+    if len(ends) != 2 or any(len(nb) > 2 for nb in neighbours.values()):
+        raise fail(f"{len(ends)} ends")
+    chain, prev = [ends[0]], -1
+    while True:
+        nxt = [x for x in neighbours[chain[-1]] if x != prev]
+        if not nxt:
+            break
+        prev = chain[-1]
+        chain.append(nxt[0])
+    if len(chain) != len(neighbours):
+        raise fail("more than one piece")
+    rim = set(int(x) for loop in _boundary_loops(outer) for x in loop)
+    if chain[0] not in rim or chain[-1] not in rim:
+        raise fail("an end is off the base")
+
+    poly = np.asarray(outer.points)[chain]
+    v = poly - f.centre
+    theta = np.unwrap(np.arctan2(v @ f.e2, v @ f.e1))
+    ts = np.linspace(0.0, 1.0, 4001)
+    t = np.array(
+        [
+            ts[np.argmin(np.linalg.norm(surface.point(ts, np.full_like(ts, th)) - p, axis=1))]
+            for p, th in zip(poly, theta)
+        ]
+    )
+    t[0] = t[-1] = 1.0
+    if theta[0] < theta[-1]:
+        poly, t, theta = poly[::-1], t[::-1], theta[::-1]
+    arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(poly, axis=0), axis=1))]
+    sig = arc / arc[-1]
+
+    def evaluate(sigma: np.ndarray) -> np.ndarray:
+        return np.stack([np.interp(sigma, sig, t), np.interp(sigma, sig, theta)], axis=-1)
+
+    return EdgeCurve(evaluate, float(arc[-1]), (float(theta[0]), float(theta[-1])))
 
 
 class Frame(NamedTuple):
