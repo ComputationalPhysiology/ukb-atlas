@@ -120,7 +120,7 @@ def add_parser_arguments(parser: ArgumentParser) -> None:
         choices=["tet", "hex"],
         default="tet",
         help="Cell type of the mesh: tetrahedra (gmsh) or structured hexahedra (no gmsh "
-        "needed; biv and lv geometries, and --clipped for lv).",
+        "needed; biv and lv geometries, also --clipped).",
     )
     parser.add_argument(
         "--layers",

@@ -584,26 +584,40 @@ def create_clipped_hex_mesh(folder: Path, case: str, layers: int | None, order: 
     Raises
     ------
     ValueError
-        For a geometry other than ``lv``, or see :func:`build_clipped_lv`
+        For a geometry other than ``lv`` and ``biv``, or see :func:`build_clipped_lv` and
+        :func:`build_clipped_biv`
     FileNotFoundError
         If ``clip`` was not run for ``case``
     """
     folder = Path(folder)
     inputs = surface.read_hex_inputs(folder, case)
-    if inputs.geometry != "lv":
+    if inputs.geometry not in ("lv", "biv"):
         raise ValueError(
-            "Clipped hexahedral meshes are only supported for the lv geometry, "
+            "Clipped hexahedral meshes are only supported for the lv and biv geometries, "
             f"{folder} has {inputs.geometry!r}"
         )
     origin, normal = clip.read_plane(folder, case)
-    logger.info(f"Building clipped hexahedral mesh for {case} (lv, {order=})")
-    mesh = build_clipped_lv(
-        inputs.points,
-        origin,
-        normal,
-        refine=inputs.refine,
-        layers=layers,
-        order=order,
-        where=describe_shape(folder, case),
-    )
+    where = describe_shape(folder, case)
+    logger.info(f"Building clipped hexahedral mesh for {case} ({inputs.geometry}, {order=})")
+    if inputs.geometry == "lv":
+        mesh = build_clipped_lv(
+            inputs.points,
+            origin,
+            normal,
+            refine=inputs.refine,
+            layers=layers,
+            order=order,
+            where=where,
+        )
+    else:
+        logger.info(f"The base plane is {BIV_HEX_BASE_OFFSET} mm below the clip plane")
+        mesh = build_clipped_biv(
+            inputs.points,
+            origin - BIV_HEX_BASE_OFFSET * normal,
+            normal,
+            refine=inputs.refine,
+            layers=layers,
+            order=order,
+            where=where,
+        )
     return write_msh(mesh, folder / f"{case}_clipped.msh")
