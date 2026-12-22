@@ -21,5 +21,8 @@ UKB-Atlas
 .. automodule:: ukb.meridian
     :members:
 
+.. automodule:: ukb.raycast
+    :members:
+
 .. automodule:: ukb.cli
     :members:

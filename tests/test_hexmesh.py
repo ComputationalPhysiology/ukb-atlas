@@ -312,3 +312,142 @@ def test_clipped_lv_refine_1(points, plane, clipped_mean):
 def test_cell_size(points):
     assert 1.5 < hexmesh.cell_size(points, 0) < 4.0
     assert np.isclose(hexmesh.cell_size(points, 1), hexmesh.cell_size(points, 0) / 2)
+
+
+# --- clipped BiV ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def biv_plane(plane):
+    origin, normal = plane
+    return origin - hexmesh.BIV_HEX_BASE_OFFSET * normal, normal
+
+
+@pytest.fixture(scope="module")
+def clipped_biv_mean(points, biv_plane):
+    return hexmesh.build_clipped_biv(points, *biv_plane, where="mean ED")
+
+
+def _assert_clipped_biv(mesh, plane, worst=0.1):
+    origin, normal = plane
+    assert mesh.cell_type == "hexahedron"
+    assert scaled_jacobians(mesh).min() > worst
+    assert {g.name: (g.dim, g.tag) for g in mesh.groups} == hexmesh.CLIPPED_BIV_MARKERS
+    base = np.unique(mesh.group("BASE").entities)
+    assert np.abs((mesh.points[base] - origin) @ normal).max() < 1e-6
+    assert ((mesh.points - origin) @ normal).max() < 1e-6
+    check_facets_outward(mesh)
+
+
+def test_clipped_biv_mean(clipped_biv_mean, biv_plane):
+    _assert_clipped_biv(clipped_biv_mean, biv_plane)
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2])
+@pytest.mark.parametrize("std", [-1.5, 1.5])
+def test_clipped_biv_shapes(atlas_path, biv_plane, mode, std):
+    pts = atlas.generate_points(atlas_path, mode=mode, std=std).ED
+    _assert_clipped_biv(hexmesh.build_clipped_biv(pts, *biv_plane), biv_plane)
+
+
+@pytest.mark.parametrize(
+    "case, mode, std",
+    [("ED", 0, -3.0), ("ED", 0, 3.0), ("ED", 1, -3.0), ("ED", 1, 3.0), ("ES", 0, 0.0)],
+)
+def test_clipped_biv_extreme_shapes(atlas_path, biv_plane, case, mode, std):
+    """Extreme shapes and ES mesh, or raise naming the shape: never a folded mesh."""
+    pts = getattr(atlas.generate_points(atlas_path, mode=mode, std=std), case)
+    where = f"mode {mode} at {std}, {case}"
+    try:
+        mesh = hexmesh.build_clipped_biv(pts, *biv_plane, where=where)
+    except ValueError as e:
+        assert where in str(e)
+        return
+    _assert_clipped_biv(mesh, biv_plane, worst=0.0)  # the quality gate only: not folded
+
+
+def test_clipped_biv_surfaces_on_atlas(points, biv_plane, clipped_biv_mean):
+    from ukb import meridian
+
+    c = meridian.clipped_biv(points, 2, *biv_plane, "mean ED")
+    region = np.asarray(c.outer.cell_data["region"])
+    outer = {
+        name: c.outer.extract_cells(region == meridian.REGIONS_OUTER.index(name)).extract_surface()
+        for name in ("LV_EPI", "RV_SEPTUM")
+    }
+    targets = {
+        "LV_ENDO": [c.endo],
+        "RV_ENDO": [outer["RV_SEPTUM"], c.rv_endo_rays],
+        "EPI": [outer["LV_EPI"], c.rv_epi_rays],
+    }
+    for name, surfaces in targets.items():
+        nodes = clipped_biv_mean.points[np.unique(clipped_biv_mean.group(name).entities)]
+        dist = np.min(
+            [
+                np.linalg.norm(
+                    nodes - s.find_closest_cell(nodes, return_closest_point=True)[1], axis=1
+                )
+                for s in surfaces
+            ],
+            axis=0,
+        )
+        assert dist.max() < 0.1, name
+
+
+@pytest.mark.parametrize(
+    "mode, std", [(-1, 0.0), (0, -1.5), (0, 1.5), (1, -1.5), (1, 1.5), (2, -1.5), (2, 1.5)]
+)
+def test_clipped_biv_order_2(atlas_path, biv_plane, mode, std):
+    pts = atlas.generate_points(atlas_path, mode=mode, std=std).ED
+    mesh = hexmesh.build_clipped_biv(pts, *biv_plane, order=2)
+    assert mesh.order == 2
+    _assert_clipped_biv(mesh, biv_plane, worst=0.0)  # the quality gate only: not folded
+
+
+def _unit_hex(order):
+    from cardiac_geometries_core.structured import Block, assemble
+
+    faces = {f: "Surface" for f in ("u0", "u1", "v0", "v1", "w0", "w1")}
+    block = Block(lambda u, v, w: np.stack([u, v, w], axis=-1), (1, 1, 1), faces)
+    return assemble([block], order, {"Surface": (2, 1), "Wall": (3, 1)})
+
+
+def _fold_mid_node(mesh, depth):
+    """Pull the mid-node of the edge between corners 0 and 1 across the cell by ``depth``."""
+    points = mesh.points.copy()
+    c = mesh.cells[0]
+    mid = [k for k in c[8:] if np.allclose(points[k], 0.5 * (points[c[0]] + points[c[1]]))]
+    points[mid[0]] += depth * (points[c[3]] - points[c[0]])
+    return type(mesh)(points, mesh.cells, mesh.cell_type, mesh.order, mesh.groups), mid[0]
+
+
+def test_straighten_inverted_warns(caplog):
+    mesh, mid = _fold_mid_node(_unit_hex(2), 0.6)
+    assert jacobian_determinants(mesh)[0].min() <= 0
+    with caplog.at_level("WARNING", logger="ukb.hexmesh"):
+        out = hexmesh._straighten_inverted(mesh, "the cube", max_move=1.0)
+    assert jacobian_determinants(out)[0].min() > 0
+    assert np.allclose(out.points[mid], [0.5, 0.0, 0.0])
+    assert any(
+        r.levelname == "WARNING" and "the cube" in r.message and "1 " in r.message
+        for r in caplog.records
+    )
+
+
+def test_straighten_inverted_bounded():
+    mesh, _ = _fold_mid_node(_unit_hex(2), 0.6)
+    with pytest.raises(ValueError, match="the cube"):
+        hexmesh._straighten_inverted(mesh, "the cube", max_move=0.5)
+
+
+def test_clipped_biv_layers(points, biv_plane):
+    _assert_clipped_biv(hexmesh.build_clipped_biv(points, *biv_plane, layers=4), biv_plane)
+
+
+def test_clipped_biv_refine_1(points, biv_plane):
+    _assert_clipped_biv(hexmesh.build_clipped_biv(points, *biv_plane, refine=1), biv_plane)
+
+
+def test_clipped_biv_default_plane_raises(points, plane):
+    with pytest.raises(ValueError, match="mean ED.*toward the apex"):
+        hexmesh.build_clipped_biv(points, *plane, where="mean ED")

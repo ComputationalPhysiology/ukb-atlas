@@ -130,3 +130,87 @@ def test_meridians_of_the_mean(atlas_path, plane):
     t = np.full(32, 0.6)
     radial = lambda p: np.linalg.norm(np.cross(p - f.centre, f.axis), axis=1)  # noqa: E731
     assert (radial(o.point(t, theta)) > radial(e.point(t, theta))).all()
+
+
+# --- clipped BiV ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def biv_plane(plane):
+    origin, normal = plane
+    return origin - 10 * normal, normal
+
+
+@pytest.fixture(scope="module")
+def clipped_biv(atlas_path, biv_plane):
+    pts = atlas.generate_points(atlas_path).ED
+    return meridian.clipped_biv(pts, 2, *biv_plane, "mean ED")
+
+
+def test_clipped_biv_surfaces(clipped_biv, biv_plane):
+    origin, normal = biv_plane
+    for name in ("endo", "outer", "rv_endo_rays", "rv_epi_rays", "rv_epi"):
+        s = getattr(clipped_biv, name)
+        assert len(np.unique(s.connectivity()["RegionId"])) == 1, name
+    for name in ("rv_endo_rays", "rv_epi_rays"):
+        top = ((np.asarray(getattr(clipped_biv, name).points) - origin) @ normal).max()
+        assert top == pytest.approx(meridian.RAY_MARGIN, abs=1e-6), name
+    top = ((np.asarray(clipped_biv.rv_epi.points) - origin) @ normal).max()
+    assert top == pytest.approx(0.0, abs=1e-6)
+
+
+def _boundary_between(outer, a, b):
+    """The segments (start, end) shared by a triangle of region a and one of region b."""
+    tri, reg = outer.regular_faces, np.asarray(outer.cell_data["region"])
+    ia, ib = meridian.REGIONS_OUTER.index(a), meridian.REGIONS_OUTER.index(b)
+    owners = {}
+    for c, (i, j, k) in enumerate(tri):
+        for e in ((i, j), (j, k), (k, i)):
+            owners.setdefault(tuple(sorted(e)), set()).add(int(reg[c]))
+    segments = np.array([e for e, rs in owners.items() if rs == {ia, ib}])
+    p = np.asarray(outer.points)
+    return p[segments[:, 0]], p[segments[:, 1]]
+
+
+def _distance_to_segments(x, starts, ends):
+    d = ends - starts
+    s = np.clip(((x[:, None] - starts[None]) * d[None]).sum(-1) / (d * d).sum(-1)[None], 0, 1)
+    return np.linalg.norm(x[:, None] - (starts[None] + s[..., None] * d[None]), axis=-1).min(1)
+
+
+@pytest.fixture(scope="module")
+def biv_edges(clipped_biv, biv_plane):
+    f = meridian.frame(clipped_biv.endo, *biv_plane)
+    m = meridian.MeridianSurface(clipped_biv.outer, f)
+    cav = meridian.region_edge(clipped_biv.outer, "RV_SEPTUM", "SEPTAL_BRIDGE", m, f, "mean ED")
+    wall = meridian.region_edge(clipped_biv.outer, "SEPTAL_BRIDGE", "LV_EPI", m, f, "mean ED")
+    return m, cav, wall
+
+
+def test_region_edges(clipped_biv, biv_edges):
+    m, cav, wall = biv_edges
+    s = np.linspace(0, 1, 101)
+    for edge, regions in (
+        (cav, ("RV_SEPTUM", "SEPTAL_BRIDGE")),
+        (wall, ("SEPTAL_BRIDGE", "LV_EPI")),
+    ):
+        assert np.array_equal(edge(np.array([0.0, 1.0]))[:, 0], [1.0, 1.0])
+        assert 150 < edge.length < 250
+        assert edge.ends[0] > edge.ends[1]
+        on = m.point(*edge(s).T)
+        starts, ends = _boundary_between(clipped_biv.outer, *regions)
+        assert _distance_to_segments(on, starts, ends).max() < 0.5
+    # the cavity edge lies inside the wall edge
+    assert wall.ends[0] > cav.ends[0] > cav.ends[1] > wall.ends[1]
+
+
+def test_region_edge_not_one_curve_raises():
+    s = pv.Plane(i_resolution=20, j_resolution=20).triangulate()
+    c = np.asarray(s.cell_centers().points)
+    region = np.zeros(s.n_cells, dtype=int)  # LV_EPI
+    region[c[:, 1] > -0.3] = 2  # SEPTAL_BRIDGE
+    two_patches = (c[:, 1] > 0) & ((np.abs(c[:, 0] + 0.25) < 0.1) | (np.abs(c[:, 0] - 0.25) < 0.1))
+    region[two_patches] = 1  # RV_SEPTUM
+    s.cell_data["region"] = region
+    with pytest.raises(ValueError, match="test shape.*one open curve"):
+        meridian.region_edge(s, "RV_SEPTUM", "SEPTAL_BRIDGE", None, None, "test shape")

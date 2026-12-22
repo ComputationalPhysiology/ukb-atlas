@@ -107,7 +107,7 @@ $ ukb-atlas mesh data
 ```
 `clip` supports the `biv` and `lv` geometries; for `lv` it writes `lv_clipped.ply` and
 `epi_clipped.ply` (the outer wall). `clip` also saves its plane in `clip.json`. Clipped
-tetrahedral meshes are made for `biv` only; the clipped `lv` mesh is made with hexahedra (see
+tetrahedral meshes are made for `biv` only; clipped hexahedral meshes for `biv` and `lv` (see
 below).
 
 ### Higher order meshes
@@ -151,11 +151,11 @@ Each of the 167 control elements of the template that span the wall becomes a bl
 hexahedra, and the junction under the RV insertion is filled with blocks too, so the mesh is
 conforming. The physical groups have the names and ids of the tetrahedral mesh of the same
 geometry (for `biv`: `LV_ENDO` 1, `RV_ENDO` 2, `EPI` 3, `MV` 4, `AV` 5, `TV` 6, `PV` 7, `Wall` 8).
-Supported are the `biv` and `lv` geometries, and `--clipped` for `lv`; the closed geometries are
+Supported are the `biv` and `lv` geometries, also with `--clipped`; the closed geometries are
 not.
 `--order 2` gives quadratic (27 node) hexahedra, `--char_length_*` are ignored.
 
-#### Clipped LV
+#### Clipped hexahedral meshes
 
 For the `lv` geometry, `mesh --clipped --cell-type hex` makes a hexahedral mesh with a flat base
 on the plane of `clip`:
@@ -174,6 +174,23 @@ the cells through the wall (any number from 1), and `--order 2` gives quadratic 
 must lie below the valves: the default suits the mean ED shape, while at ES the valves reach below
 it and `mesh` asks to move the plane toward the apex (e.g. 10 mm along the normal, with `clip`'s
 `--origin-*` options).
+
+For the `biv` geometry, `mesh --clipped --cell-type hex` makes a hexahedral BiV with a flat base:
+```
+$ ukb-atlas surf data
+$ ukb-atlas clip data
+$ ukb-atlas mesh data --clipped --cell-type hex
+```
+It writes `ED_clipped.msh` with the groups of the clipped tetrahedral BiV mesh: the surfaces
+`LV_ENDO` 1, `RV_ENDO` 2, `EPI` 3 and `BASE` 4, and the volume `Wall` 5. The base lies **10 mm
+below the plane of `clip`** (toward the apex): near the base the RV wall leaves the septum along
+the LV's surface normal, which the block layout cannot follow, and 10 mm lower it can. The mesh uses
+the BiV layout of cardiac-geometries-core: the LV wall blended from the endocardium to the outer
+wall, the RV free wall as rays from the septum to the RV surfaces (`ukb.raycast`), and a junction
+wedge along the septal bridge. Its two edges are the RV insertion (between `RV_SEPTUM` and
+`SEPTAL_BRIDGE`) and the epicardial seam (between `SEPTAL_BRIDGE` and `LV_EPI`). `--layers` sets the
+cells through the LV wall; the RV wall gets an even number from its thickness. `--order 2` gives
+quadratic cells (the few that would fold where the rays bend sharply get straight sides).
 
 The resolution is set by `surf --refine N`: each side of a control face gets `4 * 2**N` cells
 in the surface, and by default as many layers through the wall. `--layers L` sets the layers

@@ -85,7 +85,7 @@ def biv_folder(tmp_path_factory, atlas_path):
 @pytest.mark.parametrize(
     "args, error, message",
     [
-        (["--cell-type", "hex", "--clipped"], ValueError, "only supported for the lv geometry"),
+        (["--cell-type", "hex", "--clipped"], FileNotFoundError, "run `ukb-atlas clip` first"),
         (["--cell-type", "hex", "--clipped", "--case", "both"], ValueError, "single case"),
         (["--cell-type", "hex", "--layers", "3"], ValueError, "even"),
         (["--cell-type", "hex", "--layers", "2"], ValueError, "smallest valid value is 4"),
@@ -181,10 +181,31 @@ def test_clipped_hex_other_case(tmp_path, atlas_path):
         ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
 
 
-def test_clipped_hex_biv_raises(tmp_path, atlas_path):
+def test_clipped_biv_hex_cli(tmp_path, atlas_path):
+    import numpy as np
+
     surf(tmp_path, atlas_path)
     ukb.cli.main(["clip", str(tmp_path)])
-    with pytest.raises(ValueError, match="lv"):
+    ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
+    path = tmp_path / "ED_clipped.msh"
+    mesh = meshio.read(path)
+    assert set(mesh.cells_dict) == {"hexahedron", "quad"}
+    assert field_data(path) == {
+        "LV_ENDO": (1, 2),
+        "RV_ENDO": (2, 2),
+        "EPI": (3, 2),
+        "BASE": (4, 2),
+        "Wall": (5, 3),
+    }
+    plane = json.loads((tmp_path / "clip.json").read_text())
+    normal = np.array(plane["normal"]) / np.linalg.norm(plane["normal"])
+    top = ((mesh.points - np.array(plane["origin"])) @ normal).max()
+    assert top == pytest.approx(-hexmesh.BIV_HEX_BASE_OFFSET, abs=1e-6)
+
+
+def test_clipped_hex_closed_raises(tmp_path, atlas_path):
+    surf(tmp_path, atlas_path, "-g", "biv-closed")
+    with pytest.raises(ValueError, match="lv.*biv|biv.*lv"):
         ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
 
 
