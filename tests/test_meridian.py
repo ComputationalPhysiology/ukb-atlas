@@ -35,6 +35,32 @@ def test_meridian_not_star_shaped_raises():
         meridian.MeridianSurface(s, f, where="test shape")
 
 
+def _cut_through_apex(noise):
+    """A cut through the apex, which is two duplicate points (one per half) with sides ``noise``.
+
+    Points: 0-2 on the far half (side < 0), 3 and 4 at the apex, 5-7 on the near half (side > 0).
+    """
+    side = np.array([-3.0, -2.0, -1.0, *noise, 1.0, 2.0, 3.0])
+    height = np.array([1.0, 2.0, 3.0, 4.0, 4.0, 3.0, 2.0, 1.0])
+    points = np.stack([side, np.zeros(8), height], axis=-1)
+    lines = np.array([(k, k + 1) for k in range(7)])
+    return points, lines, side, height
+
+
+@pytest.mark.parametrize("noise", [(-5e-14, 3e-15), (3e-15, -5e-14), (0.0, 0.0), (1e-15, 1e-15)])
+def test_walk_from_axis_ignores_rounding_at_the_apex(noise):
+    """Which duplicate apex point is on which side is rounding noise (it differs between
+    platforms): the walk must still go down the near half."""
+    points, lines, side, height = _cut_through_apex(noise)
+
+    def fail(reason):
+        return ValueError(reason)
+
+    out = meridian._walk_from_axis(points, lines, side, height, 1e-9, fail)
+    assert np.allclose(out[-3:, 0], [1.0, 2.0, 3.0])
+    assert (out[:, 0] >= -1e-9).all()
+
+
 @pytest.fixture(scope="module")
 def plane():
     origin, normal = np.array(clip.default_origin()), np.array(clip.default_normal())

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -170,35 +171,40 @@ def frame(endo: pv.PolyData, origin: np.ndarray, normal: np.ndarray) -> Frame:
     return Frame(centre, axis, e1, e2)
 
 
-def _half_meridian(
-    surf: pv.PolyData, f: Frame, r: np.ndarray, where: str, theta: float
+def _walk_from_axis(
+    p: np.ndarray,
+    lines: np.ndarray,
+    side: np.ndarray,
+    height: np.ndarray,
+    tol: float,
+    fail: Callable[[str], ValueError],
 ) -> np.ndarray:
-    """The cut of ``surf`` with the half-plane of direction ``r``, from the axis to the rim."""
-
-    def fail(reason: str) -> ValueError:
-        return ValueError(
-            f"{where}: the surface is not star-shaped around its long axis ({reason} at "
-            f"theta = {theta:.3f}); a different clip plane may help"
-        )
-
-    cut = surf.slice(normal=np.cross(f.axis, r), origin=f.centre)
-    p = np.asarray(cut.points)
-    lines = cut.lines.reshape(-1, 3)[:, 1:] if cut.n_lines else np.empty((0, 2), dtype=int)
-    lines = lines[lines[:, 0] != lines[:, 1]]
+    """Walk a cut (points ``p``, segments ``lines``) from where it meets the axis, along the half
+    with ``side > 0``, to its end. ``height`` is along the axis toward the apex."""
     neighbours: dict[int, list[int]] = {}
     for a, b in lines:
         neighbours.setdefault(int(a), []).append(int(b))
         neighbours.setdefault(int(b), []).append(int(a))
     if sum(len(v) == 1 for v in neighbours.values()) != 2:
         raise fail("the cut is not one curve")
-    side = (p - f.centre) @ r
-    tol = 1e-9 * max(1.0, float(np.abs(side).max()))
     crossing = [(a, b) for a, b in lines if side[a] * side[b] <= 0]
     if not crossing:
         raise fail("the cut does not reach the axis")
-    height = (p - f.centre) @ f.axis
     a, b = max(crossing, key=lambda e: height[e[0]] + height[e[1]])
-    start, nxt = (a, b) if side[b] > side[a] else (b, a)
+
+    def decisive(cur: int, prev: int) -> float:
+        # the side of the first point past ``cur`` (away from ``prev``) that is off the axis:
+        # points on the axis (e.g. duplicate apex points) have a side that is rounding noise
+        seen = {prev}
+        while abs(side[cur]) <= tol:
+            seen.add(cur)
+            rest = [x for x in neighbours[int(cur)] if x not in seen]
+            if not rest:
+                break
+            prev, cur = cur, rest[0]
+        return float(side[cur])
+
+    start, nxt = (a, b) if decisive(b, a) > decisive(a, b) else (b, a)
     s = side[start] / (side[start] - side[nxt]) if side[start] != side[nxt] else 0.0
     out = [p[start] + s * (p[nxt] - p[start])]
     prev, cur = start, nxt
@@ -215,6 +221,27 @@ def _half_meridian(
         if int(cur) in seen:
             raise fail("the cut is a loop")
     return np.array(out)
+
+
+def _half_meridian(
+    surf: pv.PolyData, f: Frame, r: np.ndarray, where: str, theta: float
+) -> np.ndarray:
+    """The cut of ``surf`` with the half-plane of direction ``r``, from the axis to the rim."""
+
+    def fail(reason: str) -> ValueError:
+        return ValueError(
+            f"{where}: the surface is not star-shaped around its long axis ({reason} at "
+            f"theta = {theta:.3f}); a different clip plane may help"
+        )
+
+    cut = surf.slice(normal=np.cross(f.axis, r), origin=f.centre)
+    p = np.asarray(cut.points)
+    lines = cut.lines.reshape(-1, 3)[:, 1:] if cut.n_lines else np.empty((0, 2), dtype=int)
+    lines = lines[lines[:, 0] != lines[:, 1]]
+    side = (p - f.centre) @ r
+    tol = 1e-9 * max(1.0, float(np.abs(side).max()))
+    height = (p - f.centre) @ f.axis
+    return _walk_from_axis(p, lines, side, height, tol, fail)
 
 
 class MeridianSurface:
