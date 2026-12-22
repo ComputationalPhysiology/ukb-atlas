@@ -105,7 +105,10 @@ the RV septal surface (`RV_SEPTUM`) and a surface through the wall along the RV 
 $ ukb-atlas surf data -g biv-closed
 $ ukb-atlas mesh data
 ```
-`clip` only supports the `biv` geometries.
+`clip` supports the `biv` and `lv` geometries; for `lv` it writes `lv_clipped.ply` and
+`epi_clipped.ply` (the outer wall). `clip` also saves its plane in `clip.json`. Clipped
+tetrahedral meshes are made for `biv` only; the clipped `lv` mesh is made with hexahedra (see
+below).
 
 ### Higher order meshes
 
@@ -148,8 +151,29 @@ Each of the 167 control elements of the template that span the wall becomes a bl
 hexahedra, and the junction under the RV insertion is filled with blocks too, so the mesh is
 conforming. The physical groups have the names and ids of the tetrahedral mesh of the same
 geometry (for `biv`: `LV_ENDO` 1, `RV_ENDO` 2, `EPI` 3, `MV` 4, `AV` 5, `TV` 6, `PV` 7, `Wall` 8).
-Supported are the `biv` and `lv` geometries; `--clipped` and the closed geometries are not.
+Supported are the `biv` and `lv` geometries, and `--clipped` for `lv`; the closed geometries are
+not.
 `--order 2` gives quadratic (27 node) hexahedra, `--char_length_*` are ignored.
+
+#### Clipped LV
+
+For the `lv` geometry, `mesh --clipped --cell-type hex` makes a hexahedral mesh with a flat base
+on the plane of `clip`:
+```
+$ ukb-atlas surf data -g lv
+$ ukb-atlas clip data
+$ ukb-atlas mesh data --clipped --cell-type hex
+```
+It writes `ED_clipped.msh` with the physical surfaces `LV_ENDO` 1, `EPI` 2, `RV_SEPTUM` 3,
+`SEPTAL_BRIDGE` 4 and `BASE` 5, and the volume `Wall` 6. This mesh does not reuse the blocks of the
+atlas template (the plane is not aligned with them): the LV endocardium and outer wall are clipped
+with the plane, given shared coordinates around the long axis (`ukb.meridian`), and filled with the
+LV layout of cardiac-geometries-core (four wall blocks and an O-grid cap at the apex). The cells
+are about the size of the unclipped hexahedral mesh at the same `surf --refine`, `--layers` sets
+the cells through the wall (any number from 1), and `--order 2` gives quadratic cells. The plane
+must lie below the valves: the default suits the mean ED shape, while at ES the valves reach below
+it and `mesh` asks to move the plane toward the apex (e.g. 10 mm along the normal, with `clip`'s
+`--origin-*` options).
 
 The resolution is set by `surf --refine N`: each side of a control face gets `4 * 2**N` cells
 in the surface, and by default as many layers through the wall. `--layers L` sets the layers

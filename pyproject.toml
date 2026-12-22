@@ -10,7 +10,7 @@ license = {file = "LICENSE"}
 requires-python = ">= 3.11"
 readme = "README.md"
 dependencies = [
-    "h5py", "meshio", "numpy", "scipy", "requests", "cardiac-geometries-core>=2.1",
+    "h5py", "meshio", "numpy", "scipy", "requests", "cardiac-geometries-core>=2.2",
 ]
 
 [project.scripts]

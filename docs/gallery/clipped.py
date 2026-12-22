@@ -1,9 +1,9 @@
-# # Clipped BiV
+# # Clipped BiV and LV
 #
 # `clip` cuts the outflow tracts of the BiV off with a plane, and `mesh --clipped` closes the cut
 # with a flat surface marked BASE. The other groups are LV_ENDO, RV_ENDO and EPI. The plane can be
-# set with `clip`'s origin and normal options; the default suits the mean ED shape. Clipped meshes
-# are tetrahedra only.
+# set with `clip`'s origin and normal options; the default suits the mean ED shape. The clipped BiV
+# is made of tetrahedra.
 
 # + tags=["remove-cell"]
 from gallery_helpers import show_row
@@ -18,3 +18,20 @@ from gallery_helpers import show_row
 
 # + tags=["remove-input"]
 show_row([("tet", dict(geometry="biv", clipped=True))])
+# -
+
+# ## Clipped LV
+#
+# For the LV-only geometry the clipped mesh is made of hexahedra: the clipped LV surfaces are
+# filled with the LV layout of cardiac-geometries-core (four wall blocks and an O-grid cap at the
+# apex), so the base is exactly flat. The groups are LV_ENDO, EPI, RV_SEPTUM, SEPTAL_BRIDGE and
+# BASE.
+
+# ```bash
+# ukb-atlas surf data --geometry lv
+# ukb-atlas clip data
+# ukb-atlas mesh data --clipped --cell-type hex
+# ```
+
+# + tags=["remove-input"]
+show_row([("hex", dict(geometry="lv", clipped=True, cell_type="hex"))])

@@ -210,3 +210,105 @@ def test_geometries_match_recipes():
     for geometry in hexmesh.HEX_GEOMETRIES:
         names = list(surface.RECIPES[geometry].surfaces)
         assert [k for k, (d, _) in hexmesh.markers(geometry).items() if d == 2] == names
+
+
+# --- clipped LV-only -----------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def plane():
+    from ukb import clip
+
+    origin, normal = np.array(clip.default_origin()), np.array(clip.default_normal())
+    return origin, normal / np.linalg.norm(normal)
+
+
+@pytest.fixture(scope="module")
+def clipped_mean(points, plane):
+    return hexmesh.build_clipped_lv(points, *plane, where="mean ED")
+
+
+def _assert_clipped(mesh, plane):
+    origin, normal = plane
+    assert scaled_jacobians(mesh).min() > 0.3
+    assert {g.name: (g.dim, g.tag) for g in mesh.groups} == hexmesh.CLIPPED_LV_MARKERS
+    base = np.unique(mesh.group("BASE").entities)
+    assert np.abs((mesh.points[base] - origin) @ normal).max() < 1e-6
+    assert ((mesh.points - origin) @ normal).max() < 1e-6
+    assert len(mesh.group("RV_SEPTUM").entities) > 0
+    check_facets_outward(mesh)
+
+
+def test_clipped_lv_mean(clipped_mean, plane):
+    _assert_clipped(clipped_mean, plane)
+    assert clipped_mean.cell_type == "hexahedron"
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2])
+@pytest.mark.parametrize("std", [-1.5, 1.5])
+def test_clipped_lv_shapes(atlas_path, plane, mode, std):
+    pts = atlas.generate_points(atlas_path, mode=mode, std=std).ED
+    _assert_clipped(hexmesh.build_clipped_lv(pts, *plane), plane)
+
+
+@pytest.mark.parametrize("mode", [0, 1])
+@pytest.mark.parametrize("std", [-3.0, 3.0])
+def test_clipped_lv_extreme_shapes(atlas_path, plane, mode, std):
+    """Extreme shapes mesh, or raise naming the shape: never a folded mesh."""
+    pts = atlas.generate_points(atlas_path, mode=mode, std=std).ED
+    where = f"mode {mode} at {std}"
+    try:
+        mesh = hexmesh.build_clipped_lv(pts, *plane, where=where)
+    except ValueError as e:
+        assert where in str(e)
+        return
+    _assert_clipped(mesh, plane)
+
+
+def test_clipped_lv_es(shapes, plane):
+    origin, normal = plane
+    with pytest.raises(ValueError, match="mean ES.*toward the apex"):
+        hexmesh.build_clipped_lv(shapes.ES, origin, normal, where="mean ES")
+    lower = (origin - 10 * normal, normal)
+    _assert_clipped(hexmesh.build_clipped_lv(shapes.ES, *lower), lower)
+
+
+def test_clipped_lv_surfaces_on_atlas(points, plane, clipped_mean):
+    from ukb import meridian
+
+    endo, outer = meridian.clipped_lv(points, 2, *plane, "mean ED")
+    for name, surf in (("LV_ENDO", endo), ("EPI", outer), ("RV_SEPTUM", outer)):
+        nodes = clipped_mean.points[np.unique(clipped_mean.group(name).entities)]
+        _, closest = surf.find_closest_cell(nodes, return_closest_point=True)
+        # between two meridians a node lies on a chord: within 0.1 mm (< 5% of a cell)
+        assert np.linalg.norm(nodes - closest, axis=1).max() < 0.1, name
+
+
+def test_clipped_lv_order_2(points, plane):
+    mesh = hexmesh.build_clipped_lv(points, *plane, order=2)
+    assert mesh.order == 2
+    dets, _ = jacobian_determinants(mesh)
+    assert dets.min() > 0
+    _assert_clipped(mesh, plane)
+
+
+def test_clipped_lv_layers(points, plane):
+    three = hexmesh.build_clipped_lv(points, *plane, layers=3)
+    six = hexmesh.build_clipped_lv(points, *plane, layers=6)
+    _assert_clipped(six, plane)
+    assert len(six.cells) == 2 * len(three.cells)
+
+
+def test_clipped_lv_refine_1(points, plane, clipped_mean):
+    import time
+
+    start = time.perf_counter()
+    mesh = hexmesh.build_clipped_lv(points, *plane, refine=1)
+    assert time.perf_counter() - start < 60
+    _assert_clipped(mesh, plane)
+    assert len(mesh.cells) > 4 * len(clipped_mean.cells)
+
+
+def test_cell_size(points):
+    assert 1.5 < hexmesh.cell_size(points, 0) < 4.0
+    assert np.isclose(hexmesh.cell_size(points, 1), hexmesh.cell_size(points, 0) / 2)

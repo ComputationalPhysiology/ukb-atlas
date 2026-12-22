@@ -120,7 +120,7 @@ def add_parser_arguments(parser: ArgumentParser) -> None:
         choices=["tet", "hex"],
         default="tet",
         help="Cell type of the mesh: tetrahedra (gmsh) or structured hexahedra (no gmsh "
-        "needed; biv and lv geometries).",
+        "needed; biv and lv geometries, and --clipped for lv).",
     )
     parser.add_argument(
         "--layers",
@@ -358,15 +358,16 @@ def main(
         number of cells per control face side
     """
     if cell_type == "hex":
-        if clipped:
-            raise ValueError("--clipped is not supported for hexahedra yet")
         if (char_length_max, char_length_min) != (5.0, 5.0):
             logger.info("--char_length_max and --char_length_min are ignored for hexahedra")
+        if clipped and case == "both":
+            raise ValueError("The clipped surfaces are for a single case; use --case ED or ES")
         cases = ("ED", "ES") if case == "both" else (case,)
-        from . import hexmesh  # no gmsh or pyvista
+        from . import hexmesh  # no gmsh; pyvista only for --clipped
 
+        create = hexmesh.create_clipped_hex_mesh if clipped else hexmesh.create_hex_mesh
         for hex_case in cases:
-            path = hexmesh.create_hex_mesh(folder, hex_case, layers, order)
+            path = create(folder, hex_case, layers, order)
             logger.info(f"Created mesh {path}")
         return
     if cell_type != "tet":
@@ -380,6 +381,12 @@ def main(
             main(folder, c, char_length_max, char_length_min, verbose, clipped, order)
         return
     if clipped:
+        files, _ = surface.read_manifest(folder, case)
+        if "RV_ENDO" not in files:
+            raise ValueError(
+                "Clipped tetrahedral meshes are only supported for the biv geometry; "
+                "use --cell-type hex for the clipped lv geometry"
+            )
         return create_clipped_mesh(
             folder=folder,
             case=case,

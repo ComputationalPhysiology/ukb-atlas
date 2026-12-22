@@ -9,6 +9,7 @@ import h5py
 import numpy as np
 
 import ukb.cli
+import ukb.clip
 import ukb.surface
 import ukb.mesh
 from ukb import pointcloud, template
@@ -209,6 +210,7 @@ def test_clip_mesh(tmp_path, atlas_path):
     assert (tmp_path / "lv_clipped.ply").exists()
     assert (tmp_path / "rv_clipped.ply").exists()
     assert (tmp_path / "epi_clipped.ply").exists()
+    assert (tmp_path / "clip.json").exists()
     assert not (tmp_path / "ED_clipped.msh").exists()
     ukb.cli.main(["mesh", str(tmp_path), "--case", "ED", "--clipped"])
     assert (tmp_path / "ED_clipped.msh").exists()
@@ -416,10 +418,28 @@ def test_mesh_geo_fallback_volumes(tmp_path, atlas_path):
     assert 'Physical Surface("MV_CAP"' in geo
 
 
-def test_clip_lv_raises(tmp_path, atlas_path):
+def test_clip_lv(tmp_path, atlas_path):
     ukb.cli.main(["surf", str(tmp_path), "-g", "lv", "--cache-dir", str(atlas_path.parent)])
-    with pytest.raises(ValueError, match="biv"):
-        ukb.cli.main(["clip", str(tmp_path)])
+    ukb.cli.main(["clip", str(tmp_path)])
+    assert (tmp_path / "lv_clipped.ply").exists()
+    assert (tmp_path / "epi_clipped.ply").exists()
+    assert not (tmp_path / "rv_clipped.ply").exists()
+    origin, normal = ukb.clip.read_plane(tmp_path, "ED")
+    assert np.allclose(origin, ukb.clip.default_origin())
+    assert np.isclose(np.linalg.norm(normal), 1.0)
+    assert np.isclose(normal @ ukb.clip.default_normal(), np.linalg.norm(ukb.clip.default_normal()))
+
+
+def test_clip_plane_case_mismatch(tmp_path, atlas_path):
+    ukb.cli.main(["surf", str(tmp_path), "--case", "both", "--cache-dir", str(atlas_path.parent)])
+    ukb.cli.main(["clip", str(tmp_path), "--case", "ES"])
+    with pytest.raises(ValueError, match="ES"):
+        ukb.clip.read_plane(tmp_path, "ED")
+
+
+def test_clip_plane_missing(tmp_path):
+    with pytest.raises(FileNotFoundError, match="ukb-atlas clip"):
+        ukb.clip.read_plane(tmp_path, "ED")
 
 
 def gmsh_result(returncode=0, stdout="Build options : 64Bit Hxt Netgen Mesh"):

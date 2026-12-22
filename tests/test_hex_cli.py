@@ -85,7 +85,8 @@ def biv_folder(tmp_path_factory, atlas_path):
 @pytest.mark.parametrize(
     "args, error, message",
     [
-        (["--cell-type", "hex", "--clipped"], ValueError, "--clipped is not supported"),
+        (["--cell-type", "hex", "--clipped"], ValueError, "only supported for the lv geometry"),
+        (["--cell-type", "hex", "--clipped", "--case", "both"], ValueError, "single case"),
         (["--cell-type", "hex", "--layers", "3"], ValueError, "even"),
         (["--cell-type", "hex", "--layers", "2"], ValueError, "smallest valid value is 4"),
         (["--cell-type", "hex", "--order", "3"], ValueError, "order 1 or 2"),
@@ -142,3 +143,51 @@ def test_describe_shape(tmp_path, params, expected):
 
 def test_describe_shape_without_parameters(tmp_path):
     assert hexmesh.describe_shape(tmp_path, "ES") == "the shape, case ES"
+
+
+@pytest.fixture(scope="module")
+def lv_clipped(tmp_path_factory, atlas_path):
+    folder = tmp_path_factory.mktemp("lv-clipped")
+    surf(folder, atlas_path, "-g", "lv")
+    ukb.cli.main(["clip", str(folder)])
+    return folder
+
+
+def test_clipped_lv_hex_cli(lv_clipped):
+    ukb.cli.main(["mesh", str(lv_clipped), "--clipped", "--cell-type", "hex"])
+    path = lv_clipped / "ED_clipped.msh"
+    assert set(meshio.read(path).cells_dict) == {"hexahedron", "quad"}
+    assert field_data(path) == {
+        "LV_ENDO": (1, 2),
+        "EPI": (2, 2),
+        "RV_SEPTUM": (3, 2),
+        "SEPTAL_BRIDGE": (4, 2),
+        "BASE": (5, 2),
+        "Wall": (6, 3),
+    }
+
+
+def test_clipped_hex_without_clip(tmp_path, atlas_path):
+    surf(tmp_path, atlas_path, "-g", "lv")
+    with pytest.raises(FileNotFoundError, match="ukb-atlas clip"):
+        ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
+    assert not (tmp_path / "ED_clipped.msh").exists()
+
+
+def test_clipped_hex_other_case(tmp_path, atlas_path):
+    surf(tmp_path, atlas_path, "-g", "lv", "--case", "both")
+    ukb.cli.main(["clip", str(tmp_path), "--case", "ES"])
+    with pytest.raises(ValueError, match="ukb-atlas clip --case ED"):
+        ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
+
+
+def test_clipped_hex_biv_raises(tmp_path, atlas_path):
+    surf(tmp_path, atlas_path)
+    ukb.cli.main(["clip", str(tmp_path)])
+    with pytest.raises(ValueError, match="lv"):
+        ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
+
+
+def test_clipped_tet_lv_raises(lv_clipped):
+    with pytest.raises(ValueError, match="--cell-type hex"):
+        ukb.cli.main(["mesh", str(lv_clipped), "--clipped"])
