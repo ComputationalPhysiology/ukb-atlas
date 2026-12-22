@@ -63,3 +63,14 @@ def test_nearest_point(sphere):
     p = nearest(np.array([[20.0, 0, 0]]))
     assert np.allclose(p, [[10, 0, 0]], atol=0.05)
     assert nearest(np.zeros((2, 3, 3)) + [20.0, 0, 0]).shape == (2, 3, 3)
+
+
+def test_ray_in_double_precision():
+    """Two blocks cast the same rays: their hits must agree to double precision, or the
+    blocks' shared nodes do not merge (vtk's hit points are single precision)."""
+    x = 60.123456789012
+    points = np.array([[x, -5, -5], [x, 5, -5], [x, 0, 5]], dtype=float)
+    tri = pv.PolyData(points, np.array([3, 0, 1, 2]))
+    ray = raycast.ray_surface(tri)
+    lam = ray(np.array([[0.0, 0.0137, 0.0071]]), np.array([[1.0, 0.0, 0.0]]))
+    assert lam[0] == pytest.approx(x, abs=1e-9)

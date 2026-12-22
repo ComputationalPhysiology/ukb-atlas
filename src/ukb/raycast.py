@@ -40,8 +40,9 @@ def ray_surface(surf: pv.PolyData) -> Callable[[np.ndarray, np.ndarray], np.ndar
     :data:`GRAZE`), the projection of that point onto the ray, else NaN.
     """
     import vtk
-    from vtk.util.numpy_support import vtk_to_numpy
 
+    points = np.asarray(surf.points, dtype=float)
+    triangles = np.asarray(surf.regular_faces)
     locator = vtk.vtkStaticCellLocator()
     locator.SetDataSet(surf)
     locator.BuildLocator()
@@ -56,8 +57,13 @@ def ray_surface(surf: pv.PolyData) -> Callable[[np.ndarray, np.ndarray], np.ndar
             length = np.linalg.norm(d[k])
             unit = d[k] / length
             locator.IntersectWithLine(o[k] - BEHIND * unit, o[k] + REACH * unit, 0.0, hits, cells)
-            if hits.GetNumberOfPoints():
-                lam = (vtk_to_numpy(hits.GetData()) - o[k]) @ d[k] / length**2
+            if cells.GetNumberOfIds():
+                # the locator's hit points are single precision: intersect the hit triangles'
+                # planes in double, so that equal rays give equal points
+                ids = np.array([cells.GetId(m) for m in range(cells.GetNumberOfIds())])
+                v = points[triangles[ids]]
+                normals = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
+                lam = ((v[:, 0] - o[k]) * normals).sum(-1) / (normals @ d[k])
                 ahead = lam[lam >= -AHEAD_TOL / length]
                 out[k] = ahead.min() if len(ahead) else lam.max()
             else:
