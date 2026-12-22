@@ -454,6 +454,12 @@ BIV_HEX_BASE_OFFSET = 10.0
 BEND_DISTANCE = 10.0
 #: Fraction of the height over which the free-wall rays turn into the base plane
 BASE_TURN = 0.5
+#: Graze distance (mm) of the rays to the RV free wall: the order 2 rays in the base plane at
+#: the ends of the RV insertion pass up to ~1.5 mm beside its edge
+FREE_WALL_GRAZE = 2.0
+#: Order 2 straightening (:func:`_straighten_inverted`) may move a mid-node at most this many
+#: cell sizes
+MAX_STRAIGHTEN = 0.75
 
 
 def build_clipped_biv(
@@ -518,16 +524,17 @@ def build_clipped_biv(
         wall = meridian.region_edge(c.outer, "SEPTAL_BRIDGE", "LV_EPI", outer_map, f, where)
     except ValueError as e:
         raise ValueError(f"{e}{hint}") from e
+    size = cell_size(points, refine)
     try:
         blocks = biv_surface_blocks(
             inner_map.point,
             outer_map.point,
-            raycast.ray_surface(c.rv_endo_rays),
+            raycast.ray_surface(c.rv_endo_rays, graze=FREE_WALL_GRAZE),
             raycast.ray_surface(c.rv_epi_rays),
             cavity,
             wall,
             normal,
-            cell_size(points, refine),
+            size,
             lv_layers=layers,
             names=_BIV_ROLE_NAMES,
             base_turn=BASE_TURN,
@@ -538,18 +545,26 @@ def build_clipped_biv(
     except ValueError as e:
         raise ValueError(f"{where}: {e}{hint}") from e
     if order == 2:
-        mesh = _straighten_inverted(mesh, where)
+        mesh = _straighten_inverted(mesh, where, max_move=MAX_STRAIGHTEN * size)
     check_quality(mesh, where)
     return mesh
 
 
-def _straighten_inverted(mesh: Mesh, where: str, rounds: int = 5) -> Mesh:
+def _straighten_inverted(mesh: Mesh, where: str, max_move: float, rounds: int = 5) -> Mesh:
     """Give the order 2 cells with a non-positive Jacobian determinant straight sides.
 
-    Their mid-nodes move to where the cell's corners put them (trilinear). Where the free-wall
-    rays bend sharply (near the base at the RV insertion) the curved cells can fold although
-    their corners do not. Shared mid-nodes move for both cells, so the mesh stays conforming; a
-    neighbour that folds in turn is straightened in the next round.
+    Their mid-nodes move to where the cell's corners put them (trilinear), so these cells get
+    the shape of the order 1 mesh. Where the free-wall rays bend sharply (near the base at the
+    RV insertion) the curved cells can fold although their corners do not. Shared mid-nodes
+    move for both cells, so the mesh stays conforming; a neighbour that folds in turn is
+    straightened in the next round. Logs a warning with the number of cells and the largest
+    move.
+
+    Raises
+    ------
+    ValueError
+        If a mid-node would move more than ``max_move``: then it is not a curved cell that
+        folds, but a misplaced node; the message contains ``where``
     """
     from cardiac_geometries_core.structured.mesh import GRID_NODE_OFFSETS
 
@@ -571,7 +586,16 @@ def _straighten_inverted(mesh: Mesh, where: str, rounds: int = 5) -> Mesh:
             points[nodes[8:]] = weights[8:] @ points[nodes[:8]]
         straightened.update(int(c) for c in bad)
     if straightened:
-        logger.info(f"{where}: straightened {len(straightened)} folded order 2 cells")
+        move = float(np.linalg.norm(points - mesh.points, axis=1).max())
+        if move > max_move:
+            raise ValueError(
+                f"{where}: straightening the folded order 2 cells moves a mid-node {move:.3g} "
+                f"mm, more than {max_move:.3g} mm"
+            )
+        logger.warning(
+            f"{where}: straightened {len(straightened)} folded order 2 cells "
+            f"(mid-nodes moved up to {move:.3g} mm)"
+        )
     return Mesh(points, mesh.cells, mesh.cell_type, mesh.order, mesh.groups)
 
 

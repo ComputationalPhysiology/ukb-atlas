@@ -394,9 +394,50 @@ def test_clipped_biv_surfaces_on_atlas(points, biv_plane, clipped_biv_mean):
         assert dist.max() < 0.1, name
 
 
-def test_clipped_biv_order_2(points, biv_plane):
-    mesh = hexmesh.build_clipped_biv(points, *biv_plane, order=2)
+@pytest.mark.parametrize(
+    "mode, std", [(-1, 0.0), (0, -1.5), (0, 1.5), (1, -1.5), (1, 1.5), (2, -1.5), (2, 1.5)]
+)
+def test_clipped_biv_order_2(atlas_path, biv_plane, mode, std):
+    pts = atlas.generate_points(atlas_path, mode=mode, std=std).ED
+    mesh = hexmesh.build_clipped_biv(pts, *biv_plane, order=2)
     assert mesh.order == 2
+    _assert_clipped_biv(mesh, biv_plane, worst=0.0)  # the quality gate only: not folded
+
+
+def _unit_hex(order):
+    from cardiac_geometries_core.structured import Block, assemble
+
+    faces = {f: "Surface" for f in ("u0", "u1", "v0", "v1", "w0", "w1")}
+    block = Block(lambda u, v, w: np.stack([u, v, w], axis=-1), (1, 1, 1), faces)
+    return assemble([block], order, {"Surface": (2, 1), "Wall": (3, 1)})
+
+
+def _fold_mid_node(mesh, depth):
+    """Pull the mid-node of the edge between corners 0 and 1 across the cell by ``depth``."""
+    points = mesh.points.copy()
+    c = mesh.cells[0]
+    mid = [k for k in c[8:] if np.allclose(points[k], 0.5 * (points[c[0]] + points[c[1]]))]
+    points[mid[0]] += depth * (points[c[3]] - points[c[0]])
+    return type(mesh)(points, mesh.cells, mesh.cell_type, mesh.order, mesh.groups), mid[0]
+
+
+def test_straighten_inverted_warns(caplog):
+    mesh, mid = _fold_mid_node(_unit_hex(2), 0.6)
+    assert jacobian_determinants(mesh)[0].min() <= 0
+    with caplog.at_level("WARNING", logger="ukb.hexmesh"):
+        out = hexmesh._straighten_inverted(mesh, "the cube", max_move=1.0)
+    assert jacobian_determinants(out)[0].min() > 0
+    assert np.allclose(out.points[mid], [0.5, 0.0, 0.0])
+    assert any(
+        r.levelname == "WARNING" and "the cube" in r.message and "1 " in r.message
+        for r in caplog.records
+    )
+
+
+def test_straighten_inverted_bounded():
+    mesh, _ = _fold_mid_node(_unit_hex(2), 0.6)
+    with pytest.raises(ValueError, match="the cube"):
+        hexmesh._straighten_inverted(mesh, "the cube", max_move=0.5)
 
 
 def test_clipped_biv_layers(points, biv_plane):

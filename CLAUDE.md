@@ -128,7 +128,8 @@ atlas.py  →  surface.py   →  clip.py      →  mesh.py
   precision so shared nodes merge; targets clipped `meridian.RAY_MARGIN` above the plane so rays
   in the base plane hit), with `base_turn=0.5` and rays bent toward the RV epicardium within
   `BEND_DISTANCE` of the insertion. Order 2 straightens the few cells that fold
-  (`_straighten_inverted`). Groups: `hexmesh.CLIPPED_BIV_MARKERS` (the clipped tet mesh's).
+  (`_straighten_inverted`: warns; raises past `MAX_STRAIGHTEN` cell sizes); the free-wall casts
+  graze up to `FREE_WALL_GRAZE` (2 mm), for the order 2 rays at the insertion's ends. Groups: `hexmesh.CLIPPED_BIV_MARKERS` (the clipped tet mesh's).
 
 ### Node numbering
 

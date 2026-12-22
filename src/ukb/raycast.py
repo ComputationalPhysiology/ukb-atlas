@@ -30,14 +30,16 @@ AHEAD_TOL = 0.05
 GRAZE = 1.0
 
 
-def ray_surface(surf: pv.PolyData) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+def ray_surface(
+    surf: pv.PolyData, graze: float = GRAZE
+) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
     """Ray casts on ``surf``: ``(origins (..., 3), directions (..., 3)) -> lam (...)``.
 
     ``lam`` is in units of the direction's length: the point is ``origin + lam * direction``.
     For each ray, on the segment from :data:`BEHIND` before the origin to :data:`REACH` past it:
     the nearest crossing at or past the origin (within :data:`AHEAD_TOL`), else the nearest
     crossing behind it, else, for a ray grazing the surface (its nearest point within
-    :data:`GRAZE`), the projection of that point onto the ray, else NaN.
+    ``graze``, by default :data:`GRAZE`), the projection of that point onto the ray, else NaN.
     """
     import vtk
 
@@ -68,7 +70,7 @@ def ray_surface(surf: pv.PolyData) -> Callable[[np.ndarray, np.ndarray], np.ndar
                 out[k] = ahead.min() if len(ahead) else lam.max()
             else:
                 _, closest = surf.find_closest_cell(o[k][None], return_closest_point=True)
-                if np.linalg.norm(closest[0] - o[k]) < GRAZE:
+                if np.linalg.norm(closest[0] - o[k]) < graze:
                     out[k] = (closest[0] - o[k]) @ d[k] / length**2
         return out.reshape(shape)
 

@@ -42,6 +42,13 @@ def test_ray_grazing_projects_the_nearest_point(sphere):
     assert cast(sphere, (10.5, 0, 0), (0, 1, 0)) == pytest.approx(0, abs=0.05)
 
 
+def test_ray_graze_is_a_parameter(sphere):
+    # 1.5 mm off the surface: a miss by default, a graze within 2 mm
+    ray = raycast.ray_surface(sphere, graze=2.0)
+    lam = ray(np.array([[11.5, 0, 0]]) + OFF, np.array([[0.0, 1.0, 0.0]]))[0]
+    assert lam == pytest.approx(0, abs=0.05)
+
+
 def test_ray_inside_near_the_surface(sphere):
     expected = np.sqrt(100 - 9.9**2)
     assert cast(sphere, (9.9, 0, 0), (0, 0, 1)) == pytest.approx(expected, abs=0.1)
