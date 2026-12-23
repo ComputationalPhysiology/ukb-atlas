@@ -30,16 +30,22 @@ show_row(
 
 # ## Clipped LV
 #
-# For the LV-only geometry the clipped mesh is made of hexahedra: the clipped LV surfaces are
-# filled with the LV layout of cardiac-geometries-core (four wall blocks and an O-grid cap at the
-# apex), so the base is exactly flat. The groups are LV_ENDO, EPI, RV_SEPTUM, SEPTAL_BRIDGE and
-# BASE.
+# The LV-only geometry is clipped by the same plane. Its groups are LV_ENDO, EPI, RV_SEPTUM,
+# SEPTAL_BRIDGE and BASE, with the same ids in both cell types. With `--cell-type hex` the
+# clipped LV surfaces are filled with the LV layout of cardiac-geometries-core (four wall blocks
+# and an O-grid cap at the apex), so the base is exactly flat.
 
 # ```bash
 # ukb-atlas surf data --geometry lv
 # ukb-atlas clip data
-# ukb-atlas mesh data --clipped --cell-type hex
+# ukb-atlas mesh data --clipped                  # tetrahedra
+# ukb-atlas mesh data --clipped --cell-type hex  # hexahedra
 # ```
 
 # + tags=["remove-input"]
-show_row([("hex", dict(geometry="lv", clipped=True, cell_type="hex"))])
+show_row(
+    [
+        ("tet", dict(geometry="lv", clipped=True)),
+        ("hex", dict(geometry="lv", clipped=True, cell_type="hex")),
+    ]
+)

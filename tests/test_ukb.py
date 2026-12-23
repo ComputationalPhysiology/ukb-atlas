@@ -423,6 +423,9 @@ def test_clip_lv(tmp_path, atlas_path):
     ukb.cli.main(["clip", str(tmp_path)])
     assert (tmp_path / "lv_clipped.ply").exists()
     assert (tmp_path / "epi_clipped.ply").exists()
+    # the outer wall in its three regions, so the clipped tet mesh keeps their names
+    assert (tmp_path / "rv_septum_clipped.ply").exists()
+    assert (tmp_path / "septal_bridge_clipped.ply").exists()
     assert not (tmp_path / "rv_clipped.ply").exists()
     origin, normal = ukb.clip.read_plane(tmp_path, "ED")
     assert np.allclose(origin, ukb.clip.default_origin())

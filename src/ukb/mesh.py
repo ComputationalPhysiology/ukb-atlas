@@ -12,6 +12,15 @@ from . import surface
 
 logger = logging.getLogger(__name__)
 
+#: The surfaces of the clipped tetrahedral meshes, from ``ukb-atlas clip``, in the order of
+#: their physical groups. The LV's are the groups and ids of the clipped hexahedral LV
+#: (``hexmesh.CLIPPED_LV_MARKERS``); the BiV numbers its groups in order
+CLIPPED_SURFACES = {
+    "biv": ["LV_ENDO", "RV_ENDO", "EPI"],
+    "lv": ["LV_ENDO", "EPI", "RV_SEPTUM", "SEPTAL_BRIDGE"],
+}
+CLIPPED_LV_IDS = {"LV_ENDO": 1, "EPI": 2, "RV_SEPTUM": 3, "SEPTAL_BRIDGE": 4, "BASE": 5, "Wall": 6}
+
 # gmsh's 3D Delaunay boundary recovery fails sporadically ("PLC Error"), also for
 # input it meshes fine on another attempt, so failed meshing is retried
 MAX_ATTEMPTS = 3
@@ -382,10 +391,9 @@ def main(
         return
     if clipped:
         files, _ = surface.read_manifest(folder, case)
-        if "RV_ENDO" not in files:
+        if "LV_ENDO" not in files or "EPI" not in files:
             raise ValueError(
-                "Clipped tetrahedral meshes are only supported for the biv geometry; "
-                "use --cell-type hex for the clipped lv geometry"
+                "Clipped tetrahedral meshes are supported for the biv and lv geometries"
             )
         return create_clipped_mesh(
             folder=folder,
@@ -393,6 +401,7 @@ def main(
             char_length_max=char_length_max,
             char_length_min=char_length_min,
             order=order,
+            geometry="biv" if "RV_ENDO" in files else "lv",
         )
     files, volumes = surface.read_manifest(folder, case)
     logger.info(f"Creating mesh for {case} with {char_length_max=}, {char_length_min=}, {order=}")
@@ -427,6 +436,7 @@ def create_clipped_mesh(
     char_length_min: float = 5.0,
     verbose: bool = False,
     order: int = 1,
+    geometry: Literal["biv", "lv"] = "biv",
 ) -> None:
     """Create a gmsh mesh from the clipped surfaces written by ``ukb-atlas clip``.
 
@@ -444,7 +454,21 @@ def create_clipped_mesh(
         Print verbose output, by default False
     order : int, optional
         Order of the mesh elements, by default 1
+    geometry : str, optional
+        "biv" or "lv": which clipped surfaces (:data:`CLIPPED_SURFACES`), by default "biv"
     """
+    from .clip import CLIPPED_FILES
+
+    missing = [
+        CLIPPED_FILES[name]
+        for name in CLIPPED_SURFACES[geometry]
+        if not (Path(folder) / CLIPPED_FILES[name]).exists()
+    ]
+    if missing:
+        raise FileNotFoundError(
+            f"The clipped {geometry} mesh needs {', '.join(missing)} in {folder}: run "
+            "`ukb-atlas clip` (again, if it was run by an older ukb-atlas)"
+        )
     logger.info(
         f"Creating clipped mesh for {case} with {char_length_max=}, {char_length_min=}, {order=}"
     )
@@ -458,6 +482,8 @@ def create_clipped_mesh(
             char_length_min=char_length_min,
             verbose=verbose,
             order=order,
+            surfaces=[[name, CLIPPED_FILES[name]] for name in CLIPPED_SURFACES[geometry]],
+            ids=CLIPPED_LV_IDS if geometry == "lv" else None,
         )
     )
     logger.info(f"Created mesh {(folder / f'{case}_clipped').with_suffix('.msh')}")
@@ -530,8 +556,13 @@ def generate_clipped_mesh(
     char_length_min: float,
     verbose: bool,
     order: int,
+    surfaces: list[list[str]] | None = None,
+    ids: dict[str, int] | None = None,
 ) -> None:
-    """Mesh the volume enclosed by the clipped surfaces with gmsh and write the mesh."""
+    """Mesh the volume enclosed by the clipped surfaces with gmsh and write the mesh.
+
+    ``surfaces`` lists ``[name, file]`` (by default the BiV's); ``ids`` gives the id of each
+    physical group (by default gmsh numbers them in order)."""
     import gmsh
 
     gmsh.initialize()
@@ -541,11 +572,13 @@ def generate_clipped_mesh(
 
         # Merge all surfaces
         tags: dict[str, list[int]] = {}
-        for name, filename in [
-            ("LV_ENDO", "lv_clipped.ply"),
-            ("RV_ENDO", "rv_clipped.ply"),
-            ("EPI", "epi_clipped.ply"),
-        ]:
+        if surfaces is None:
+            surfaces = [
+                ["LV_ENDO", "lv_clipped.ply"],
+                ["RV_ENDO", "rv_clipped.ply"],
+                ["EPI", "epi_clipped.ply"],
+            ]
+        for name, filename in surfaces:
             before = set(gmsh.model.getEntities(2))
             gmsh.merge(f"{folder}/{filename}")
             tags[name] = sorted(tag for _, tag in set(gmsh.model.getEntities(2)) - before)
@@ -554,9 +587,12 @@ def generate_clipped_mesh(
         gmsh.model.mesh.create_topology()
         gmsh.model.mesh.create_geometry()
 
-        # Close the base with a plane surface bounded by the cut curves
-        curves = gmsh.model.getEntities(1)
-        base_ring = gmsh.model.geo.addCurveLoop([c[1] for c in curves])
+        # Close the base with a plane surface bounded by the cut curves: the curves on one
+        # surface only (the others are seams between surfaces, e.g. the LV's EPI and RV_SEPTUM)
+        curves = [
+            c for _, c in gmsh.model.getEntities(1) if len(gmsh.model.getAdjacencies(1, c)[0]) == 1
+        ]
+        base_ring = gmsh.model.geo.addCurveLoop(curves)
         tags["BASE"] = [gmsh.model.geo.addPlaneSurface([base_ring])]
         gmsh.model.geo.synchronize()
 
@@ -566,10 +602,10 @@ def generate_clipped_mesh(
         gmsh.model.geo.synchronize()
 
         for name, surface_tags in tags.items():
-            p = gmsh.model.addPhysicalGroup(2, surface_tags)
+            p = gmsh.model.addPhysicalGroup(2, surface_tags, tag=(ids or {}).get(name, -1))
             gmsh.model.setPhysicalName(2, p, name)
 
-        p = gmsh.model.addPhysicalGroup(3, [vol])
+        p = gmsh.model.addPhysicalGroup(3, [vol], tag=(ids or {}).get("Wall", -1))
         gmsh.model.setPhysicalName(3, p, "Wall")
 
         set_mesh_options(gmsh, char_length_max, char_length_min, order)

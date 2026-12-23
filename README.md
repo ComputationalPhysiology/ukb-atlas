@@ -105,10 +105,13 @@ the RV septal surface (`RV_SEPTUM`) and a surface through the wall along the RV 
 $ ukb-atlas surf data -g biv-closed
 $ ukb-atlas mesh data
 ```
-`clip` supports the `biv` and `lv` geometries; for `lv` it writes `lv_clipped.ply` and
-`epi_clipped.ply` (the outer wall). `clip` also saves its plane in `clip.json`. Clipped
-tetrahedral meshes are made for `biv` only; clipped hexahedral meshes for `biv` and `lv` (see
-below).
+`clip` supports the `biv` and `lv` geometries; for `lv` it writes `lv_clipped.ply` and the outer
+wall in its three regions, `epi_clipped.ply`, `rv_septum_clipped.ply` and
+`septal_bridge_clipped.ply`. `clip` also saves its plane in `clip.json`. `mesh --clipped` makes
+clipped meshes of both geometries, in tetrahedra and in hexahedra (see below). The clipped LV
+has the physical surfaces `LV_ENDO` 1, `EPI` 2, `RV_SEPTUM` 3, `SEPTAL_BRIDGE` 4 and `BASE` 5,
+and the volume `Wall` 6, in both cell types. A folder clipped by an older ukb-atlas lacks the
+two new files: run `clip` again.
 
 ### Higher order meshes
 

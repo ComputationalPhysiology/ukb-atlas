@@ -87,10 +87,13 @@ atlas.py  →  surface.py   →  clip.py      →  mesh.py
 - **`clip.py` / `mesh.py`** — clip merges each surface's files, cuts the outflow tracts with a
   pyvista plane (hard-coded default origin/normal); mesh merges the manifest's files in gmsh, builds
   one gmsh volume per manifest volume (conforming where they share surfaces), and names
-  physical groups after the manifest. `clip` supports biv and lv (for lv: `lv_clipped.ply` +
-  `epi_clipped.ply` = EPI, RV_SEPTUM, SEPTAL_BRIDGE) and saves its plane in `clip.json`
-  (`clip.read_plane`). Clipped tets are biv only. The clipped path adds a `BASE` plane surface
-  closing the cut. Mesh paths always `gmsh.finalize()` — a leaked gmsh session corrupts later meshes in the same process (e.g. in tests).
+  physical groups after the manifest. `clip` supports biv and lv (for lv: `lv_clipped.ply`,
+  and `epi_clipped.ply`, `rv_septum_clipped.ply`, `septal_bridge_clipped.ply` for the outer wall's
+  regions; `clip.CLIPPED_FILES`) and saves its plane in `clip.json` (`clip.read_plane`). Clipped
+  tets (`generate_clipped_mesh`) take the geometry's files from `mesh.CLIPPED_SURFACES`; the LV
+  gets the clipped hex LV's group ids (`mesh.CLIPPED_LV_IDS` = `hexmesh.CLIPPED_LV_MARKERS`), the
+  BiV gmsh's numbering. The clipped path adds a `BASE` plane surface bounded by the cut curves
+  (curves on one surface only; the others are seams between regions). Mesh paths always `gmsh.finalize()` — a leaked gmsh session corrupts later meshes in the same process (e.g. in tests).
   For `--order > 1` the gmsh work (`generate_mesh`/`generate_clipped_mesh`) runs in a separate
   `python -c` process via `run_gmsh` (args as JSON, so paths arrive as strings): gmsh's high
   order optimizer sporadically aborts the process with an uncaught C++ exception, which this turns

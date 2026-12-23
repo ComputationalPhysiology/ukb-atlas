@@ -16,6 +16,14 @@ logger = logging.getLogger(__name__)
 CLIP_FILE = "clip.json"
 #: The surfaces making up the outer wall of the clipped LV-only geometry
 LV_OUTER = ("EPI", "RV_SEPTUM", "SEPTAL_BRIDGE")
+#: The file ``clip`` writes for each clipped surface
+CLIPPED_FILES = {
+    "LV_ENDO": "lv_clipped.ply",
+    "RV_ENDO": "rv_clipped.ply",
+    "EPI": "epi_clipped.ply",
+    "RV_SEPTUM": "rv_septum_clipped.ply",
+    "SEPTAL_BRIDGE": "septal_bridge_clipped.ply",
+}
 
 
 def add_parser_arguments(parser: ArgumentParser) -> None:
@@ -227,11 +235,14 @@ def main(
         logger.info(f"Saving {folder / 'rv_clipped.ply'}")
         pv.save_meshio(folder / "rv_clipped.ply", rv_clip)
 
-    epi = read(*LV_OUTER) if is_lv else read("EPI")
-    epi_clip = epi.clip(normal=normal, origin=origin, invert=True).triangulate()
-    epi_clip.compute_normals(inplace=True, flip_normals=False)
-    logger.info(f"Saving {folder / 'epi_clipped.ply'}")
-    pv.save_meshio(folder / "epi_clipped.ply", epi_clip)
+    # The LV's outer wall is clipped region by region (EPI, RV_SEPTUM, SEPTAL_BRIDGE), so the
+    # clipped tetrahedral mesh keeps their names
+    for name in LV_OUTER if is_lv else ("EPI",):
+        clipped = read(name).clip(normal=normal, origin=origin, invert=True).triangulate()
+        clipped.compute_normals(inplace=True, flip_normals=False)
+        path = folder / CLIPPED_FILES[name]
+        logger.info(f"Saving {path}")
+        pv.save_meshio(path, clipped)
 
     plane = {
         "case": case,

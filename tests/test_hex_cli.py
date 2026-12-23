@@ -1,6 +1,7 @@
 import json
 import sys
 
+import numpy as np
 import pytest
 from cardiac_geometries_core.structured import Mesh, jacobian_determinants
 
@@ -209,6 +210,44 @@ def test_clipped_hex_closed_raises(tmp_path, atlas_path):
         ukb.cli.main(["mesh", str(tmp_path), "--clipped", "--cell-type", "hex"])
 
 
-def test_clipped_tet_lv_raises(lv_clipped):
-    with pytest.raises(ValueError, match="--cell-type hex"):
-        ukb.cli.main(["mesh", str(lv_clipped), "--clipped"])
+def test_clipped_tet_lv(lv_clipped):
+    """The clipped LV in tetrahedra: the clipped hex mesh's groups and ids, every boundary
+    triangle in a group."""
+    ukb.cli.main(["mesh", str(lv_clipped), "--clipped"])
+    path = lv_clipped / "ED_clipped.msh"
+    mesh = meshio.read(path)
+    assert set(mesh.cells_dict) == {"tetra", "triangle"}
+    assert field_data(path) == {
+        "LV_ENDO": (1, 2),
+        "EPI": (2, 2),
+        "RV_SEPTUM": (3, 2),
+        "SEPTAL_BRIDGE": (4, 2),
+        "BASE": (5, 2),
+        "Wall": (6, 3),
+    }
+    tets = mesh.cells_dict["tetra"]
+    faces = np.sort(
+        np.vstack([tets[:, f] for f in ([0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3])]), 1
+    )
+    unique, counts = np.unique(faces, axis=0, return_counts=True)
+    boundary = {tuple(f) for f in unique[counts == 1].tolist()}
+    tagged = {tuple(f) for f in np.sort(mesh.cells_dict["triangle"], 1).tolist()}
+    assert tagged == boundary
+    groups = mesh.cell_data_dict["gmsh:physical"]["triangle"]
+    assert set(groups.tolist()) == {1, 2, 3, 4, 5}
+
+
+def test_clipped_lv_ids_match_hex():
+    from ukb import mesh
+
+    assert mesh.CLIPPED_LV_IDS == {k: tag for k, (_, tag) in hexmesh.CLIPPED_LV_MARKERS.items()}
+
+
+def test_clipped_tet_lv_needs_new_clip(tmp_path, atlas_path):
+    """A folder clipped by an older ukb-atlas (the outer wall in one file) says to clip again."""
+    surf(tmp_path, atlas_path, "-g", "lv")
+    ukb.cli.main(["clip", str(tmp_path)])
+    (tmp_path / "rv_septum_clipped.ply").unlink()
+    with pytest.raises(FileNotFoundError, match="rv_septum_clipped.ply.*ukb-atlas clip"):
+        ukb.cli.main(["mesh", str(tmp_path), "--clipped"])
+    assert not (tmp_path / "ED_clipped.msh").exists()
