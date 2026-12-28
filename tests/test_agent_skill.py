@@ -1,6 +1,6 @@
 """The agent skill in plugins/ukb-atlas: manifests, portability, that every function,
-argument and command it names exists, that its examples run, and that the behaviour it warns
-about is still there."""
+argument and command it names exists, and that the defaults of `clip` it warns about are still
+there. The examples are not run."""
 
 from __future__ import annotations
 

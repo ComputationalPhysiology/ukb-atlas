@@ -23,8 +23,19 @@ look them up by name.
 ## Clipping
 
 `ukb-atlas clip` cuts with a plane whose default suits the mean ED shape. The `--origin-x`,
-`--origin-y`, `--origin-z` and `--normal-x`, `--normal-y`, `--normal-z` options move it. At ES or for
-an unusual shape, move the origin toward the apex if a valve still sticks out below the plane.
+`--origin-y`, `--origin-z` and `--normal-x`, `--normal-y`, `--normal-z` options move it. The normal
+points from the apex to the base, so `origin - 10 * normal` is a plane 10 mm closer to the apex.
+
+The mean ES shape needs that lower plane, since gmsh cannot mesh it with the default one:
+
+```bash
+ukb-atlas surf heart-es --mode -1 --case ES
+ukb-atlas clip heart-es --case ES --origin-x=-6.4517 --origin-y=13.1137 --origin-z=10.7664
+ukb-atlas mesh heart-es --case ES --clipped --char_length_max 5 --char_length_min 5
+```
+
+For an unusual shape, lower the plane in the same way if a valve still sticks out below it or the
+mesh fails.
 
 ## Resolution
 

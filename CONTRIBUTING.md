@@ -29,8 +29,8 @@ defaults and markers of the package, so it goes stale when the code changes.
 - run `python3 -m pytest tests/test_agent_skill.py`. It checks that every function, argument and command-line option
   the skill names exists. It cannot tell that a new feature is
   missing from the skill, so that part is up to you and the reviewer;
-- when a change affects how the packages work together, check the "Related skills" section here and
-  in the related repositories.
+- when a change affects how the packages work together, check the "Related skills" section of
+  `SKILL.md`, here and in the related repositories.
 
 `plugin.json` has no version on purpose: installs follow the repository's commits, so a release
 needs no change to it.

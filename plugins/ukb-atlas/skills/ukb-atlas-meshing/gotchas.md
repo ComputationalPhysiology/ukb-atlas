@@ -12,10 +12,18 @@ Checked with ukb-atlas 2.4.0.
 `ukb.clip.main` has `smooth=True`, while `ukb-atlas clip` smooths the RV only with `--smooth`. The two
 give different clipped surfaces unless you set it.
 
-## `mesh --clipped` raises FileNotFoundError
+## Each `clip` overwrites the last one
 
-`clip` has not run for that case: `ukb-atlas clip` handles one case at a time, ED by default. After
-`surf --case both`, run it with `--case ED` and with `--case ES`.
+`ukb-atlas clip` handles one case at a time, ED by default, and writes the same files for ED and ES.
+A tetrahedral `mesh --clipped` does not check the case: with `--case ES` after `clip --case ED` it
+writes the ED shape to `ES_clipped.msh` without an error. Run `clip` and then `mesh --clipped` for one
+case before you clip the other, or use one folder per case. Hexahedra raise a ValueError instead.
+
+## The default clipping plane does not suit ES
+
+At ES, `mesh --clipped` with the default plane of `clip` fails, for example with "PLC Error: A segment
+and a facet intersect at point" or "No elements in volume 1", or runs for minutes. Move the plane
+10 mm toward the apex, as [meshes.md](meshes.md) shows.
 
 ## The hexahedral clipped BiV is cut 10 mm lower
 
