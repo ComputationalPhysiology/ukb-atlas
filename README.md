@@ -22,6 +22,28 @@ or (latest version)
 pipx install git+https://github.com/ComputationalPhysiology/ukb-atlas.git
 ```
 
+### AI agent skill
+
+ukb-atlas ships an [agent skill](https://agentskills.io) that helps you make meshes from
+the atlas: it checks your environment, asks for the shape (mean, mode or PCA scores), the geometry,
+the cell type and the resolution, proposes the commands, and runs them and checks the mesh. It also
+points to the skills of the related packages, e.g. for fibers or dolfinx meshes.
+
+- **Claude Code:** `/plugin marketplace add ComputationalPhysiology/ukb-atlas` then
+  `/plugin install ukb-atlas@ukb-atlas`
+- **Other agents** (Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode, ...):
+  `npx skills add ComputationalPhysiology/ukb-atlas --skill ukb-atlas-meshing`
+- **Manually:** copy [`plugins/ukb-atlas/skills/ukb-atlas-meshing`](https://github.com/ComputationalPhysiology/ukb-atlas/tree/main/plugins/ukb-atlas/skills/ukb-atlas-meshing)
+  into your agent's skills directory (e.g. `~/.claude/skills/`).
+
+Then ask for what you want in plain words, for example
+
+> Make a hexahedral mesh of the mean UK Biobank heart
+
+and the agent loads the skill on its own; or invoke it explicitly (`/ukb-atlas:ukb-atlas-meshing` in Claude Code,
+`/ukb-atlas-meshing` if you copied the folder). Update it with `/plugin marketplace update ukb-atlas` or
+`npx skills update`.
+
 ## Quick start
 To generate surfaces from the UK Biobank atlas, run the following command
 ```
