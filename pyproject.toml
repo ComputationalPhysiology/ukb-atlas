@@ -58,7 +58,10 @@ test = "pytest"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["slow: slow tests (deselect with -m 'not slow')"]
+markers = [
+    "slow: slow tests (deselect with -m 'not slow')",
+    "agent_skill: tests of the agent skill in plugins/ (deselect with '-m \"not agent_skill\"')",
+]
 
 
 [tool.mypy]

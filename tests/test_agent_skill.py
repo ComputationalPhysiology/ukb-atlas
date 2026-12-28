@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 
 import ukb
 import ukb.atlas
@@ -20,6 +21,9 @@ import ukb.mesh
 import ukb.pointcloud
 import ukb.surface
 from ukb.cli import get_parser
+
+# Every test here checks the agent skill: deselect them all with `pytest -m "not agent_skill"`.
+pytestmark = pytest.mark.agent_skill
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "ukb-atlas"
