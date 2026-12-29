@@ -1,0 +1,17 @@
+{
+  "name": "ukb-atlas",
+  "description": "Generate biventricular and LV surfaces, meshes and point clouds from the UK Biobank statistical shape atlas with ukb-atlas: it checks the environment, asks for the shape, geometry, cell type and resolution, and builds and checks the mesh",
+  "author": {
+    "name": "Henrik Finsberg"
+  },
+  "homepage": "https://github.com/ComputationalPhysiology/ukb-atlas",
+  "repository": "https://github.com/ComputationalPhysiology/ukb-atlas",
+  "license": "MIT",
+  "keywords": [
+    "cardiac",
+    "mesh",
+    "uk-biobank",
+    "atlas",
+    "shape-model"
+  ]
+}

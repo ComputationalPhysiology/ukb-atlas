@@ -1,0 +1,16 @@
+{
+  "name": "ukb-atlas",
+  "owner": {
+    "name": "Henrik Finsberg"
+  },
+  "metadata": {
+    "description": "Agent skill for ukb-atlas"
+  },
+  "plugins": [
+    {
+      "name": "ukb-atlas",
+      "source": "./plugins/ukb-atlas",
+      "description": "Generate meshes and surfaces from the UK Biobank atlas with ukb-atlas"
+    }
+  ]
+}
