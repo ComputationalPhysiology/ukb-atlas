@@ -22,6 +22,17 @@ or (latest version)
 pipx install git+https://github.com/ComputationalPhysiology/ukb-atlas.git
 ```
 
+### Docker
+Releases after 2.4.0 are also published as a Docker image (amd64 and arm64), based on the DOLFINx image and
+including gmsh and pyvista. Its entry point is the `ukb-atlas` command:
+```
+docker run --rm -v $PWD:/home/shared -w /home/shared -v $HOME/.ukb:/root/.ukb ghcr.io/computationalphysiology/ukb-atlas:latest surf data
+```
+The second volume keeps the downloaded atlas between runs. For a shell in the container, use
+```
+docker run --rm -it -v $PWD:/home/shared -w /home/shared --entrypoint /bin/bash ghcr.io/computationalphysiology/ukb-atlas:latest
+```
+
 ### AI agent skill
 
 ukb-atlas ships an [agent skill](https://agentskills.io) that helps you make meshes from
